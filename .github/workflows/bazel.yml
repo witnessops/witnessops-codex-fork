@@ -556,3 +556,26 @@ jobs:
       - name: Check for a clean worktree
         if: always() && !cancelled()
         uses: ./.github/actions/check-clean-worktree
+
+  pr-results:
+    name: Bazel PR results
+    if: always() && github.event_name == 'pull_request'
+    needs:
+      - test
+      - test-windows-shard
+      - test-windows
+      - clippy
+      - verify-release-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Require each PR job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/check_ci_results.py test test-windows-shard test-windows clippy verify-release-build
