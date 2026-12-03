@@ -3,3 +3,11 @@ codex-rs/hooks/schema/generated/** linguist-generated
 codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts linguist-generated
 third_party/voice/sources.json text eol=lf
 patches/v8_array_sort_elements_kind.patch text eol=lf
+
+# Preserve whitespace in these unmodified files from pinned dependencies.
+third_party/curve25519-dalek/CHANGELOG.md whitespace=-blank-at-eof
+third_party/curve25519-dalek/LICENSE whitespace=-blank-at-eol
+third_party/curve25519-dalek/docs/ifma-notes.md whitespace=-blank-at-eol
+third_party/curve25519-dalek/docs/parallel-formulas.md whitespace=-blank-at-eol
+third_party/curve25519-dalek/vendor/ristretto.sage whitespace=-blank-at-eol
+third_party/rmcp/tests/test_json_schema_detection.rs whitespace=-blank-at-eol

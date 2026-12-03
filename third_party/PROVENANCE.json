@@ -1,4 +1,26 @@
 {
+  "curve25519-dalek": {
+    "version": "4.1.3",
+    "crate_sha256": "97fb8b7c4503de7d6ae7b42ab72a5a59857b4c937ec27a3d4539dba95b5ab2be",
+    "source": {
+      "git": {
+        "sha1": "5312a0311ec40df95be953eacfa8a11b9a34bc54"
+      },
+      "path_in_vcs": "curve25519-dalek"
+    },
+    "upstream_fix": "https://github.com/dalek-cryptography/curve25519-dalek/commit/a2279ee75389421eac1b9bb31930b9ffa05b4225",
+    "advisory": "RUSTSEC-2026-0620",
+    "modified_published_files": [
+      "src/backend/serial/u64/field.rs",
+      "src/backend/vector/ifma/edwards.rs",
+      "src/backend/vector/ifma/field.rs"
+    ],
+    "files_sha256": {
+      "src/backend/serial/u64/field.rs": "58b34cdac550a4ddfac10f35eec14b666fdce036e96df1757d936683decce36b",
+      "src/backend/vector/ifma/edwards.rs": "849c7b25f11a3dfd19d8dc43891cdef5ca88108e2702318643b5e56dbb436b3d",
+      "src/backend/vector/ifma/field.rs": "844a22b59ac6480586062820a6755956072ce9e7fc61fa8904ca37e2b9ec4253"
+    }
+  },
   "rama-dns": {
     "version": "0.3.0-alpha.4",
     "crate_sha256": "e340fef2799277e204260b17af01bc23604712092eacd6defe40167f304baed8",

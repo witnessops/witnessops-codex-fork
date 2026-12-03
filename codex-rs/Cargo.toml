@@ -687,6 +687,8 @@ inherits = "test"
 opt-level = 0
 
 [patch.crates-io]
+# Keep the 4.x API while applying upstream's AVX-512 field arithmetic fix.
+curve25519-dalek = { path = "../third_party/curve25519-dalek" }
 # Hickory compatibility bridge. See ../third_party/README.md.
 rama-dns = { path = "../third_party/rama-dns" }
 # Uncomment to debug local changes.

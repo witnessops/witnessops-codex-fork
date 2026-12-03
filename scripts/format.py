@@ -62,7 +62,11 @@ def rust_formatter_group(*, check: bool) -> FormatterGroup:
         if encoded_path
         # Preserve the pinned upstream sources under third_party.
         and not os.fsdecode(encoded_path).startswith(
-            ("third_party/rama-dns/", "third_party/rmcp/")
+            (
+                "third_party/curve25519-dalek/",
+                "third_party/rama-dns/",
+                "third_party/rmcp/",
+            )
         )
         and (REPO_ROOT / os.fsdecode(encoded_path)).is_file()
     )
