@@ -24,5 +24,19 @@
       "src/tuple.rs": "1a3f0815b12a3f909b37c6aae8cf189c2ddbebbcccfeff71c3389c957d637319",
       "src/variant.rs": "d3643e1412a3f3adecc346939ec79a69dbcf8dce935b03de52c3fcef19da3734"
     }
+  },
+  "rmcp": {
+    "version": "3.6.0",
+    "repository": "https://github.com/modelcontextprotocol/rust-sdk",
+    "revision": "b11a40d889e022087d7f2b8cd23aa28e19ceaf5b",
+    "source_tree": "crates/rmcp",
+    "modifications": {
+      "Cargo.toml": "Resolve workspace fields and pin rmcp-macros at the original revision; disable the upstream developer Git-hook installer.",
+      "LICENSE": "Materialize the upstream root LICENSE in place of its relative symlink.",
+      "src/transport/auth.rs": "Refresh requests use exactly the previously granted scopes. Includes the two matching SDK unit tests."
+    },
+    "auth_rs_git_blob": "921c455178bc772de72da941f29d6c26047332f8",
+    "upstream_fix": "https://github.com/modelcontextprotocol/rust-sdk/commit/09d29d9060b5dbc65025db59eae5289946368635",
+    "reviewed_patch_sha256": "50b49d272687ae926a772f90f6e877c9cc732dcd8491f029cbef44a224480fd3"
   }
 }

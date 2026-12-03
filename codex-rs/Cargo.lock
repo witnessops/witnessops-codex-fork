@@ -13670,7 +13670,6 @@ dependencies = [
 [[package]]
 name = "rmcp"
 version = "3.6.0"
-source = "git+https://github.com/modelcontextprotocol/rust-sdk?rev=b11a40d889e022087d7f2b8cd23aa28e19ceaf5b#b11a40d889e022087d7f2b8cd23aa28e19ceaf5b"
 dependencies = [
  "async-trait",
  "base64 0.23.0",
