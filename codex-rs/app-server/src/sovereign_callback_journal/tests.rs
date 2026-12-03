@@ -45,6 +45,10 @@ fn cleanup() -> DynamicToolCallResponse {
 
 #[tokio::test]
 #[ignore = "child process for journal crash tests"]
+#[expect(
+    clippy::print_stdout,
+    reason = "the parent waits for this child readiness record before sending SIGKILL"
+)]
 async fn journal_writer_child() -> Result<()> {
     let home = PathBuf::from(std::env::var_os(HOME_ENV).context("missing child home")?);
     let generation = Uuid::parse_str(&std::env::var(GENERATION_ENV)?)?;

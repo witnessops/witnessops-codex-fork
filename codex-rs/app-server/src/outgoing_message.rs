@@ -461,6 +461,10 @@ impl OutgoingMessageSender {
         });
     }
 
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the delivery lock serializes the original response and its acknowledgement against reconnect and journal replay"
+    )]
     pub(crate) async fn deliver_cleanup(
         &self,
         identity: &codex_app_server_protocol::DynamicToolCleanupIdentity,

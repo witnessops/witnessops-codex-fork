@@ -115,6 +115,10 @@ impl DynamicToolRecovery {
 
     /// Production dispatch supplies the original conversation before sending
     /// the request. A later manager lookup by ThreadId is not equivalent.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "disconnect and duplicate registration must observe the durable reservation and its in-memory owner together"
+    )]
     pub(crate) async fn register_with_origin(
         &self,
         request_id: RequestId,
@@ -234,6 +238,10 @@ impl DynamicToolRecovery {
     /// Record acceptance only after the caller has delivered verified cleanup
     /// to core. True means this exact acknowledgement was already accepted.
     /// The tombstone remains available after the owning connection is gone.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the original runtime pin must remain until durable acceptance and the in-memory tombstone are both committed"
+    )]
     pub(crate) async fn acknowledge(
         &self,
         identity: &DynamicToolCleanupIdentity,

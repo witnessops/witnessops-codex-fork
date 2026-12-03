@@ -158,6 +158,10 @@ async fn verify_reaped(watch: &Watch) -> Result<Vec<serde_json::Value>> {
     Ok(observations)
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "the fixture emits process readiness and cleanup records for its external observer"
+)]
 pub(super) async fn probe(
     snapshot: &codex_core::ThreadConfigSnapshot,
     thread_id: &str,
@@ -397,6 +401,10 @@ impl CallbackWorker {
 /// Synthetic implementation of the fixed read_head callback, using production
 /// managed execution and the actual host-owned thread's permission snapshot.
 /// Tool arguments never contain a command, path, or permission override.
+#[expect(
+    clippy::print_stdout,
+    reason = "the external fixture waits for the worker readiness record on stdout"
+)]
 pub(super) async fn start_callback_worker(
     snapshot: codex_core::ThreadConfigSnapshot,
     nonce: String,

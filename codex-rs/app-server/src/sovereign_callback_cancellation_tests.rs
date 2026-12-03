@@ -30,6 +30,10 @@ async fn next_message(
     }
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "the fixture emits its cancellation record for the external evidence reader"
+)]
 async fn run_callback_regression(detached: bool) -> Result<()> {
     let home = TempDir::new()?;
     std::fs::write(

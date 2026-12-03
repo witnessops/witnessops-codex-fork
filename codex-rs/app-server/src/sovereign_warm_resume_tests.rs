@@ -556,6 +556,10 @@ async fn sovereign_fork_refuses_dispatch_from_unrestricted_parent() -> Result<()
     run_policy_fork_regression(true, false, true, false, false, false, false).await
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "the fixture emits labelled JSON observations for its external evidence reader"
+)]
 async fn run_policy_fork_regression(
     unrestricted_parent: bool,
     inspect_inventory: bool,
@@ -1171,6 +1175,10 @@ impl FsCanaries {
         Ok(())
     }
 
+    #[expect(
+        clippy::print_stdout,
+        reason = "the fixture emits its filesystem observation for the external evidence reader"
+    )]
     async fn probe(
         &self,
         snapshot: &codex_core::ThreadConfigSnapshot,
