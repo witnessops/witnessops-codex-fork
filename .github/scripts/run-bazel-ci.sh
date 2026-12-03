@@ -266,8 +266,14 @@ fi
 
 
 if [[ "${RUNNER_OS:-}" == "Windows" && $windows_cross_compile -eq 1 ]]; then
-  # Bound concurrent native Windows actions to fit the runner.
-  post_config_bazel_args+=(--jobs=8)
+  # Compile gnullvm binaries and run them on the local Windows MSVC execution platform.
+  post_config_bazel_args+=(
+    --platforms=//:windows_x86_64_gnullvm
+    --extra_execution_platforms=//:windows_x86_64_msvc
+    --extra_toolchains=//:windows_gnullvm_tests_on_msvc_host_toolchain
+    --jobs=8
+    --test_env=RUST_TEST_THREADS=1
+  )
 fi
 
 if [[ -n "${BAZEL_REPO_CONTENTS_CACHE:-}" ]]; then

@@ -32,7 +32,7 @@ jobs:
           # macOS
           - os: macos-15
             target: aarch64-apple-darwin
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
 
           # Linux
@@ -85,8 +85,15 @@ jobs:
           echo "CODEX_COMPAT_RELEASES=$releases" >> "$GITHUB_ENV"
 
       - name: bazel test //...
+        env:
+          TARGET_TRIPLE: ${{ matrix.target }}
         shell: bash
         run: |
+          target_platform="@rules_rs//rs/platforms:${TARGET_TRIPLE}"
+          if [[ "${TARGET_TRIPLE}" == x86_64-unknown-linux-gnu ]]; then
+            # The native GNU voice toolchain requires the fork's glibc 2.28 platform.
+            target_platform=//:local_linux
+          fi
           bazel_targets=(
             //...
             # Keep standalone V8 library targets out of the ordinary Bazel CI
@@ -101,6 +108,7 @@ jobs:
           )
           bazel_test_args=(
             test
+            "--platforms=${target_platform}"
             --test_tag_filters=-argument-comment-lint
             --test_verbose_timeout_warnings
             --build_metadata=COMMIT_SHA=${GITHUB_SHA}
