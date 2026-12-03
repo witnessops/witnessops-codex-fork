@@ -60,6 +60,7 @@ async fn stalled_replay_can_be_replaced_or_unsubscribed() -> Result<()> {
             .send_request_to_connections(
                 Some(&[]),
                 ServerRequestPayload::DynamicToolCall(DynamicToolCallParams {
+                    cleanup_token: None,
                     thread_id: thread_id.to_string(),
                     turn_id: "turn".into(),
                     call_id: index.to_string(),
