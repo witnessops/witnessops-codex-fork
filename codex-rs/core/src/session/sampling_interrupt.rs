@@ -83,6 +83,10 @@ impl SamplingInterrupt {
                 task,
                 ..
             }) = active.as_ref()
+                // Owner callbacks must pass the acknowledgement barrier in the hard-abort path.
+                && session.services.thread_extension_data
+                    .get::<codex_extension_api::SovereignReadHeadOwner>()
+                    .is_none()
             {
                 if interrupt.is_requested() {
                     return;

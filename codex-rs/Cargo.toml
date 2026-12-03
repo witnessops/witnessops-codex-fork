@@ -687,6 +687,8 @@ inherits = "test"
 opt-level = 0
 
 [patch.crates-io]
+# Hickory compatibility bridge. See ../third_party/README.md.
+rama-dns = { path = "../third_party/rama-dns" }
 # Uncomment to debug local changes.
 # ratatui = { path = "../../ratatui" }
 crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "37ca4a27a9424ec5dbe6451f48c339d7b45f8d63" }

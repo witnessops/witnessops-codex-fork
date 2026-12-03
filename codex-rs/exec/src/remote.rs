@@ -77,6 +77,10 @@ pub(super) async fn run(cli: Cli, endpoint: RemoteAppServerEndpoint) -> anyhow::
         })
         .await?,
     );
+    if client.server_supports_sovereign_read_head() {
+        client.shutdown().await?;
+        anyhow::bail!("remote exec cannot attach to a Sovereign owner-only app server");
+    }
     let mut ids = RequestIdSequencer::new();
     let thread = if let Some(thread_id) = session_id {
         client

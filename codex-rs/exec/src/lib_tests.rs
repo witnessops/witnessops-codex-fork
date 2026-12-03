@@ -20,6 +20,25 @@ use std::sync::Mutex;
 use tempfile::tempdir;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
+#[tokio::test]
+async fn sovereign_exec_refuses_remote_before_resolving_endpoint() {
+    use clap::Parser;
+    let cli = Cli::parse_from([
+        "codex-exec",
+        "--sovereign-read-head",
+        "--remote",
+        "invalid-endpoint",
+        "fixture",
+    ]);
+    let error = run_main(cli, Arg0DispatchPaths::default())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "--sovereign-read-head requires an embedded app server for exec"
+    );
+}
+
 fn test_tracing_subscriber() -> impl tracing::Subscriber + Send + Sync {
     let provider = SdkTracerProvider::builder().build();
     let tracer = provider.tracer("codex-exec-tests");

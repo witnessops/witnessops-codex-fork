@@ -82,6 +82,12 @@ pub(super) async fn spawn_command_under_sandbox(
             child.stdin(Stdio::null());
             child.stdout(Stdio::piped()).stderr(Stdio::piped());
         }
+        StdioPolicy::RedirectForSandboxControl => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "test adapter does not supply the sandbox control pipe",
+            ));
+        }
         StdioPolicy::Inherit => {
             child
                 .stdin(Stdio::inherit())

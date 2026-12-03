@@ -87,6 +87,10 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 const SQLITE_RECOVERY_CONFIG_WARNING_SUMMARY: &str = "Codex rebuilt its local database";
 
+/// Per-instance callback identity retention, including accepted cleanup receipts.
+/// Owners can use the same bound without exhausting their admission before the server.
+pub const DYNAMIC_TOOL_RECOVERY_RECORD_LIMIT: usize = 16_384;
+
 fn is_unsupported_untrusted_approval_policy_error(err: &std::io::Error) -> bool {
     err.get_ref().is_some_and(
         <dyn std::error::Error + Send + Sync + 'static>::is::<
@@ -118,6 +122,7 @@ mod config_manager_service;
 mod connection_cleanup;
 mod connection_rpc_gate;
 mod daemon_thread_recovery;
+mod dynamic_tool_recovery;
 mod dynamic_tools;
 mod effective_plugin_change;
 mod error_code;
@@ -485,8 +490,17 @@ pub enum PluginStartupTasks {
     Skip,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DynamicToolOwnerMode {
+    #[default]
+    Normal,
+    SovereignReadHead,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppServerRuntimeOptions {
+    /// Immutable host admission; project configuration and RPCs cannot enable it.
+    pub dynamic_tool_owner_mode: DynamicToolOwnerMode,
     /// Optional host-owned frozen cloud skill catalog and resources, loaded once at startup.
     pub cloud_skills_snapshot: Option<std::path::PathBuf>,
     pub code_mode_host_transport: CodeModeHostTransport,
@@ -500,6 +514,7 @@ pub struct AppServerRuntimeOptions {
 impl Default for AppServerRuntimeOptions {
     fn default() -> Self {
         Self {
+            dynamic_tool_owner_mode: DynamicToolOwnerMode::Normal,
             cloud_skills_snapshot: None,
             code_mode_host_transport: CodeModeHostTransport::Local,
             plugin_startup_tasks: PluginStartupTasks::Start,
@@ -508,6 +523,22 @@ impl Default for AppServerRuntimeOptions {
             managed_daemon: false,
             plugin_mcp_launch: PluginMcpLaunchArgs::default(),
         }
+    }
+}
+
+impl AppServerRuntimeOptions {
+    fn validate_owner_mode(&self) -> IoResult<()> {
+        if self.dynamic_tool_owner_mode == DynamicToolOwnerMode::SovereignReadHead
+            && (self.managed_daemon
+                || self.remote_control_startup_mode != RemoteControlStartupMode::DisabledEphemeral
+                || self.plugin_mcp_launch != PluginMcpLaunchArgs::default())
+        {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "Sovereign read-head mode requires a foreground server with remote control disabled and no MCP launch overrides",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -523,6 +554,7 @@ pub async fn run_main_with_transport_options(
     auth: WebsocketAuthSettings,
     runtime_options: AppServerRuntimeOptions,
 ) -> IoResult<AppServerExit> {
+    runtime_options.validate_owner_mode()?;
     let cloud_skill_provider = match runtime_options.cloud_skills_snapshot {
         Some(path) => {
             let provider = tokio::task::spawn_blocking(move || {
@@ -1033,36 +1065,39 @@ pub async fn run_main_with_transport_options(
         let initialize_notification_sender = outgoing_message_sender.clone();
         let outbound_control_tx = outbound_control_tx;
         let (startup_warnings_tx, mut startup_warnings_rx) = mpsc::unbounded_channel();
-        let mut processor = MessageProcessor::new(MessageProcessorArgs {
-            cloud_skill_provider,
-            outgoing: outgoing_message_sender,
-            analytics_events_client,
-            arg0_paths,
-            config: Arc::new(config),
-            startup_cwd,
-            config_manager,
-            environment_manager,
-            feedback: feedback.clone(),
-            log_db,
-            state_db: state_db.clone(),
-            config_warnings,
-            startup_warnings_tx,
-            session_source,
-            user_verification: Arc::new(crate::user_verification::Service::new(Arc::clone(
-                &auth_manager,
-            ))),
-            auth_manager,
-            runtime_auth_slot,
-            installation_id,
-            code_mode_session_provider,
-            rpc_transport: analytics_rpc_transport(&transport),
-            remote_control_handle: Some(remote_control_handle.clone()),
-            plugin_startup_tasks: matches!(
-                runtime_options.plugin_startup_tasks,
-                PluginStartupTasks::Start
-            )
-            .then_some(plugin_startup_config),
-        });
+        let mut processor = MessageProcessor::new_with_owner_mode(
+            MessageProcessorArgs {
+                cloud_skill_provider,
+                outgoing: outgoing_message_sender,
+                analytics_events_client,
+                arg0_paths,
+                config: Arc::new(config),
+                startup_cwd,
+                config_manager,
+                environment_manager,
+                feedback: feedback.clone(),
+                log_db,
+                state_db: state_db.clone(),
+                config_warnings,
+                startup_warnings_tx,
+                session_source,
+                user_verification: Arc::new(crate::user_verification::Service::new(Arc::clone(
+                    &auth_manager,
+                ))),
+                auth_manager,
+                runtime_auth_slot,
+                installation_id,
+                code_mode_session_provider,
+                rpc_transport: analytics_rpc_transport(&transport),
+                remote_control_handle: Some(remote_control_handle.clone()),
+                plugin_startup_tasks: matches!(
+                    runtime_options.plugin_startup_tasks,
+                    PluginStartupTasks::Start
+                )
+                .then_some(plugin_startup_config),
+            },
+            runtime_options.dynamic_tool_owner_mode,
+        );
         processor.remote_control_processor.daemon_settings_file = daemon_settings_file;
         let processor = Arc::new(processor);
         let mut thread_created_rx = processor.thread_created_receiver();

@@ -231,6 +231,11 @@ pub(super) async fn start_app_server_for_session_command(
         arg0_paths,
         explicit_remote_endpoint,
     } = options;
+    if cli.sovereign_read_head {
+        return Err(eyre!(
+            "Sovereign owner mode does not support session management commands"
+        ));
+    }
     if cli.no_daemon && explicit_remote_endpoint.is_some() {
         return Err(eyre!("--no-daemon cannot be used with --remote."));
     }
@@ -262,9 +267,16 @@ pub(super) async fn start_app_server_for_session_command(
             .build()
             .await
             .wrap_err("failed to load config.toml")?;
+        let client = super::connect_remote_app_server(endpoint).await?;
+        if client.server_supports_sovereign_read_head() {
+            client.shutdown().await?;
+            return Err(eyre!(
+                "session management cannot attach to a Sovereign owner-only app server"
+            ));
+        }
         return Ok(AppServerSession::new(
             crate::backend_id::BackendId::new(),
-            super::connect_remote_app_server(endpoint).await?,
+            client,
             ThreadParamsMode::Remote,
         )
         .with_remote_cwd_override(cli.cwd.clone()));

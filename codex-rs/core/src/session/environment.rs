@@ -187,52 +187,74 @@ impl Session {
             ensure_configs_stay_owner_provided(current_environments, &environments.environments)?;
         }
 
-        if updates.permission_profile.is_none() && updates.sandbox_policy.is_none() {
-            return current.apply(updates, current_environments);
-        }
-
-        // Normalize a copy so preview leaves compatibility input available for admission.
-        let mut updates = updates.clone();
-        let sandbox_policy = updates.sandbox_policy.take();
-        let current_file_system = current.file_system_sandbox_policy(current_environments);
-        if let Some(profile) = updates.permission_profile.take() {
-            // Infer identity from the requested profile before merging current denials.
-            updates.active_permission_profile = updates.active_permission_profile.or_else(|| {
-                (profile == current.permission_profile())
-                    .then(|| current.active_permission_profile())
-                    .flatten()
-            });
-            let (mut file_system, network) = profile.to_runtime_permissions();
-            file_system.preserve_deny_read_restrictions_from(&current_file_system);
-            updates.permission_profile = Some(
-                PermissionProfile::from_runtime_permissions_with_enforcement(
-                    profile.enforcement(),
-                    &file_system,
-                    network,
-                ),
-            );
-        } else if let Some(policy) = sandbox_policy {
-            let cwd = updates.environments.as_ref().map_or_else(
-                || current.cwd(),
-                |environments| &environments.legacy_fallback_cwd,
-            );
-            let file_system =
-                FileSystemSandboxPolicy::from_legacy_sandbox_policy_preserving_deny_entries(
-                    &policy,
-                    cwd,
-                    &current_file_system,
+        let next = if updates.permission_profile.is_none() && updates.sandbox_policy.is_none() {
+            current.apply(updates, current_environments)
+        } else {
+            // Normalize a copy so preview leaves compatibility input available for admission.
+            let mut updates = updates.clone();
+            let sandbox_policy = updates.sandbox_policy.take();
+            let current_file_system = current.file_system_sandbox_policy(current_environments);
+            if let Some(profile) = updates.permission_profile.take() {
+                // Infer identity from the requested profile before merging current denials.
+                updates.active_permission_profile =
+                    updates.active_permission_profile.or_else(|| {
+                        (profile == current.permission_profile())
+                            .then(|| current.active_permission_profile())
+                            .flatten()
+                    });
+                let (mut file_system, network) = profile.to_runtime_permissions();
+                file_system.preserve_deny_read_restrictions_from(&current_file_system);
+                updates.permission_profile = Some(
+                    PermissionProfile::from_runtime_permissions_with_enforcement(
+                        profile.enforcement(),
+                        &file_system,
+                        network,
+                    ),
                 );
-            updates.permission_profile = Some(
-                PermissionProfile::from_runtime_permissions_with_enforcement(
-                    SandboxEnforcement::from_legacy_sandbox_policy(&policy),
-                    &file_system,
-                    NetworkSandboxPolicy::from(&policy),
-                ),
-            );
-            updates.active_permission_profile = None;
-            updates.profile_workspace_roots = Some(Vec::new());
+            } else if let Some(policy) = sandbox_policy {
+                let cwd = updates.environments.as_ref().map_or_else(
+                    || current.cwd(),
+                    |environments| &environments.legacy_fallback_cwd,
+                );
+                let file_system =
+                    FileSystemSandboxPolicy::from_legacy_sandbox_policy_preserving_deny_entries(
+                        &policy,
+                        cwd,
+                        &current_file_system,
+                    );
+                updates.permission_profile = Some(
+                    PermissionProfile::from_runtime_permissions_with_enforcement(
+                        SandboxEnforcement::from_legacy_sandbox_policy(&policy),
+                        &file_system,
+                        NetworkSandboxPolicy::from(&policy),
+                    ),
+                );
+                updates.active_permission_profile = None;
+                updates.profile_workspace_roots = Some(Vec::new());
+            }
+            current.apply(&updates, current_environments)
+        }?;
+        if self
+            .services
+            .thread_extension_data
+            .get::<codex_extension_api::SovereignReadHeadOwner>()
+            .is_some()
+            && (next.cwd() != current.cwd()
+                || next.environments != current.environments
+                || next.runtime_workspace_roots != current.runtime_workspace_roots
+                || next.permission_profile_state.snapshot()
+                    != current.permission_profile_state.snapshot()
+                || next.step_settings.collaboration_mode.model()
+                    != current.step_settings.collaboration_mode.model())
+        {
+            return Err(ConstraintError::InvalidValue {
+                field_name: "sovereign_owner_settings",
+                candidate: "changed owner scope".into(),
+                allowed: "the admitted model, checkout, environments and permission profile".into(),
+                requirement_source: codex_config::RequirementSource::Unknown,
+            });
         }
-        current.apply(&updates, current_environments)
+        Ok(next)
     }
 
     /// Activates the environments accepted for a new task. Configuration may have arrived for

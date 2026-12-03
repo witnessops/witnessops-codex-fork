@@ -3561,6 +3561,9 @@ pub struct HistoryPosition {
 /// and should be used when there is no config override.
 #[derive(Serialize, Deserialize, Clone, Debug, JsonSchema)]
 pub struct SessionMeta {
+    /// Persisted restriction marker. This never grants host owner admission.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sovereign_read_head: bool,
     /// Scope discovery to the creator. Absent on threads created before account filtering.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub account_scoped: bool,
@@ -3646,6 +3649,7 @@ impl Default for SessionMeta {
     fn default() -> Self {
         let id = ThreadId::default();
         SessionMeta {
+            sovereign_read_head: false,
             account_scoped: false,
             creator_user_id: None,
             creator_account_id: None,

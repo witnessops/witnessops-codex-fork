@@ -228,7 +228,7 @@ impl AppServerSession {
     ) -> Result<AppServerStartedThread> {
         if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client {
             self.thread_tool_transport()
-                .check_namespace(&self.request_handle, &config.cwd)
+                .check_namespace(&self.request_handle, &config)
                 .await?;
         }
         let session_config = if matches!(
@@ -255,6 +255,8 @@ impl AppServerSession {
             params.model_provider = self.explicit_model_provider(&config);
         }
         if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client {
+            self.thread_tool_transport()
+                .configure_permission_selection(&mut params.permissions, &mut params.sandbox);
             self.thread_tool_transport()
                 .configure_mcp(&mut params.config);
         }

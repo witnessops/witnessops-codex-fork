@@ -7,3 +7,6 @@ prompt.md
 *_instructions.md
 
 /codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts
+
+# Preserve upstream text in the DNS compatibility bridge.
+/third_party/rama-dns/

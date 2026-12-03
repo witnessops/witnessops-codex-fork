@@ -4691,6 +4691,7 @@ async fn open_thread_persistence(session: &mut Session) -> PathBuf {
     let live_thread = LiveThread::create(
         Arc::clone(&session.services.thread_store),
         CreateThreadParams {
+            sovereign_read_head: false,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -5391,6 +5392,46 @@ async fn session_configuration_apply_permission_profile_preserves_existing_deny_
         ),
         (&next_cwd.path().abs(), false, true)
     );
+}
+
+#[tokio::test]
+async fn sovereign_owner_preserves_runtime_and_profile_workspace_roots() {
+    let (session, _context) = make_session_and_context().await;
+    session
+        .services
+        .thread_extension_data
+        .insert(codex_extension_api::SovereignReadHeadOwner);
+    let mut current = session.state.lock().await.session_configuration.clone();
+    let profile = PermissionProfile::read_only();
+    let selected = PermissionProfileSnapshot::active_with_profile_workspace_roots(
+        profile.clone(),
+        ActivePermissionProfile::read_only(),
+        Vec::new(),
+    );
+    current
+        .permission_profile_state
+        .set_permission_profile_snapshot(selected)
+        .unwrap();
+    let changed_root = tempfile::tempdir().unwrap();
+    for update in [
+        SessionSettingsUpdate {
+            runtime_workspace_roots: Some(vec![changed_root.path().abs()]),
+            ..Default::default()
+        },
+        SessionSettingsUpdate {
+            permission_profile: Some(profile),
+            profile_workspace_roots: Some(vec![changed_root.path().abs().into()]),
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            session.apply_session_settings(&current, &update),
+            Err(crate::config::ConstraintError::InvalidValue {
+                field_name: "sovereign_owner_settings",
+                ..
+            })
+        ));
+    }
 }
 
 #[tokio::test]
@@ -6821,6 +6862,7 @@ pub(crate) async fn make_session_and_context() -> (Session, TurnContext) {
         conversation: Arc::new(RealtimeConversationManager::new()),
         realtime_history: None,
         active_turn: Mutex::new(None),
+        dynamic_tool_cleanup: Default::default(),
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
         services,
@@ -8505,6 +8547,7 @@ async fn shutdown_complete_does_not_append_to_thread_store_after_shutdown() {
     let live_thread = LiveThread::create(
         Arc::clone(&thread_store),
         CreateThreadParams {
+            sovereign_read_head: false,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -8645,6 +8688,7 @@ async fn submission_loop_channel_close_runs_full_thread_teardown() -> anyhow::Re
     let live_thread = LiveThread::create(
         Arc::clone(&thread_store),
         CreateThreadParams {
+            sovereign_read_head: false,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -9186,6 +9230,7 @@ where
         conversation: Arc::new(RealtimeConversationManager::new()),
         realtime_history: None,
         active_turn: Mutex::new(None),
+        dynamic_tool_cleanup: Default::default(),
         async_hook_results,
         input_queue: super::input_queue::InputQueue::new(),
         services,
@@ -11620,6 +11665,7 @@ async fn attach_in_memory_thread_store(
     let live_thread = LiveThread::create(
         Arc::clone(&thread_store),
         CreateThreadParams {
+            sovereign_read_head: false,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,
@@ -12111,6 +12157,52 @@ async fn interrupting_compaction_fallback_retains_last_known_step_context() {
     );
     drop(release_fallback);
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn sovereign_owner_sampled_interrupt_waits_for_callback_cleanup() {
+    let (session, turn, _events) = make_session_and_context_with_rx().await;
+    session
+        .services
+        .thread_extension_data
+        .insert(codex_extension_api::SovereignReadHeadOwner);
+    session
+        .spawn_task(
+            Arc::clone(&turn),
+            Vec::new(),
+            NeverEndingTask {
+                kind: TaskKind::Regular,
+                listen_to_cancellation_token: true,
+            },
+        )
+        .await;
+    let tools = CancellationToken::new();
+    SamplingInterrupt::register(&session, &turn, &tools)
+        .await
+        .unwrap();
+    let callback = tools.child_token();
+    let cleanup = &session.dynamic_tool_cleanup;
+    assert!(
+        cleanup
+            .register(&turn.sub_id, "call", callback.clone())
+            .await
+    );
+
+    let interrupt = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move { SamplingInterrupt::request(&session).await }
+    });
+    timeout(Duration::from_secs(5), callback.cancelled())
+        .await
+        .expect("interrupt must cancel the callback");
+    assert!(session.active_turn.lock().await.is_none());
+    assert!(!interrupt.is_finished());
+    assert!(!cleanup.resolve(Some(&turn.sub_id), "call", false).await);
+    assert!(cleanup.resolve(Some(&turn.sub_id), "call", true).await);
+    timeout(Duration::from_secs(5), interrupt)
+        .await
+        .expect("acknowledgement must release the interrupt")
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

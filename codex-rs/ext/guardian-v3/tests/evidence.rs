@@ -49,6 +49,7 @@ async fn captures_originals_without_generated_context_or_later_appends() -> anyh
     );
     store
         .create_thread(CreateThreadParams {
+            sovereign_read_head: false,
             attached_thread: false,
             creator_user_id: None,
             creator_account_id: None,

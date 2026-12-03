@@ -326,6 +326,7 @@ fn write_rollout_with_user_message(
             ordinal: None,
             item: RolloutItem::SessionMeta(Box::new(SessionMetaLine {
                 meta: SessionMeta {
+                    sovereign_read_head: false,
                     account_scoped: false,
                     attached_thread: false,
                     creator_user_id: None,

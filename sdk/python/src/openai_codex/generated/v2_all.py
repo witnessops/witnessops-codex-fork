@@ -1296,10 +1296,39 @@ class DynamicToolCallOutputContentItem(
     )
 
 
+class DynamicToolCallResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    cleanup_complete: Annotated[
+        bool | None,
+        Field(
+            alias="cleanupComplete",
+            description="After cancellation, true acknowledges that all callback effects and child processes have stopped and cleanup/reaping has completed. Missing/false, malformed responses and transport errors do not release turn teardown.",
+        ),
+    ] = None
+    content_items: Annotated[list[DynamicToolCallOutputContentItem], Field(alias="contentItems")]
+    success: bool
+
+
 class DynamicToolCallStatus(Enum):
     in_progress = "inProgress"
     completed = "completed"
     failed = "failed"
+
+
+class DynamicToolCleanupAckResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    already_acknowledged: Annotated[bool, Field(alias="alreadyAcknowledged")]
+
+
+class DynamicToolCleanupStatus(Enum):
+    running = "running"
+    cancelling = "cancelling"
+    owner_detached = "ownerDetached"
+    acknowledged = "acknowledged"
 
 
 class FunctionDynamicToolNamespaceTool(BaseModel):
@@ -8932,6 +8961,31 @@ class ContentItem(
     )
 
 
+class DynamicToolCleanupIdentity(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    call_id: Annotated[str, Field(alias="callId")]
+    capability: str
+    request_id: Annotated[RequestId, Field(alias="requestId")]
+    thread_id: Annotated[str, Field(alias="threadId")]
+    turn_id: Annotated[str, Field(alias="turnId")]
+
+
+class DynamicToolCleanupReadParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    identity: DynamicToolCleanupIdentity
+
+
+class DynamicToolCleanupReadResponse(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    status: DynamicToolCleanupStatus
+
+
 class ExperimentalFeature(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -11937,6 +11991,17 @@ class AppsListResponse(BaseModel):
     ] = None
 
 
+class ItemToolCleanupReadRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["item/tool/cleanup/read"], Field(title="Item/tool/cleanup/readRequestMethod")
+    ]
+    params: DynamicToolCleanupReadParams
+
+
 class ThreadStartRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -12206,6 +12271,19 @@ class ConfigWriteResponse(BaseModel):
     )
     status: WriteStatus
     version: str
+
+
+class DynamicToolCleanupAckParams(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    identity: DynamicToolCleanupIdentity
+    response: Annotated[
+        DynamicToolCallResponse,
+        Field(
+            description="Original result, retained by the owner after verified cleanup. This RPC never executes work."
+        ),
+    ]
 
 
 class ErrorNotification(BaseModel):
@@ -13184,6 +13262,17 @@ class AdditionalFileSystemPermissions(BaseModel):
     ] = None
 
 
+class ItemToolCleanupAckRequest(BaseModel):
+    model_config = ConfigDict(
+        populate_by_name=True,
+    )
+    id: RequestId
+    method: Annotated[
+        Literal["item/tool/cleanup/ack"], Field(title="Item/tool/cleanup/ackRequestMethod")
+    ]
+    params: DynamicToolCleanupAckParams
+
+
 class PluginShareSaveRequest(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
@@ -14104,7 +14193,9 @@ class ExternalAgentConfigImportRecordHistoryRequest(BaseModel):
 
 class ClientRequest(
     RootModel[
-        InitializeRequest
+        ItemToolCleanupReadRequest
+        | ItemToolCleanupAckRequest
+        | InitializeRequest
         | ThreadStartRequest
         | ThreadResumeRequest
         | ThreadForkRequest
@@ -14217,7 +14308,9 @@ class ClientRequest(
     ]
 ):
     root: Annotated[
-        InitializeRequest
+        ItemToolCleanupReadRequest
+        | ItemToolCleanupAckRequest
+        | InitializeRequest
         | ThreadStartRequest
         | ThreadResumeRequest
         | ThreadForkRequest

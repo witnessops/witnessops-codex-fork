@@ -43,6 +43,7 @@ use codex_uds::UnixStream;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_rustls_provider::ensure_rustls_crypto_provider;
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
 use tokio::net::TcpStream;
@@ -157,6 +158,7 @@ enum RemoteClientCommand {
 
 #[derive(Default)]
 struct RemoteServerMetadata {
+    sovereign_read_head: bool,
     server_version: Option<String>,
     codex_home: Option<String>,
     platform_family: Option<String>,
@@ -164,6 +166,7 @@ struct RemoteServerMetadata {
 }
 
 pub struct RemoteAppServerClient {
+    endpoint_identity: String,
     command_tx: mpsc::Sender<RemoteClientCommand>,
     event_rx: mpsc::UnboundedReceiver<AppServerEvent>,
     pending_events: VecDeque<AppServerEvent>,
@@ -178,6 +181,20 @@ pub struct RemoteAppServerRequestHandle {
     pub platform_os: Option<String>,
 }
 
+/// Optional lifecycle hooks for clients that supervise dynamic tool cleanup.
+pub trait RemoteObserver: Send + Sync {
+    fn request(&self, request: &JSONRPCRequest) -> IoResult<Option<ResponseObserver>>;
+    fn event(&self, event: &AppServerEvent) -> bool;
+    fn disconnected(&self);
+}
+
+pub type ResponseObserver = Box<
+    dyn FnOnce(
+            IoResult<RequestResult>,
+        ) -> futures::future::BoxFuture<'static, IoResult<RequestResult>>
+        + Send,
+>;
+
 enum SocketPeerPolicy {
     ExplicitEndpoint,
     #[cfg(windows)]
@@ -186,25 +203,41 @@ enum SocketPeerPolicy {
 
 impl RemoteAppServerClient {
     pub async fn connect(args: RemoteAppServerConnectArgs) -> IoResult<Self> {
-        Self::connect_with_policy(args, SocketPeerPolicy::ExplicitEndpoint).await
+        Self::connect_observed(args, None).await
+    }
+
+    pub async fn connect_observed(
+        args: RemoteAppServerConnectArgs,
+        observer: Option<Arc<dyn RemoteObserver>>,
+    ) -> IoResult<Self> {
+        Self::connect_with_policy(args, SocketPeerPolicy::ExplicitEndpoint, observer).await
     }
 
     /// Connects to an implicitly discovered Windows daemon, verifying its peer
     /// token before the WebSocket handshake or any session requests.
     #[cfg(windows)]
     pub async fn connect_local_daemon(args: RemoteAppServerConnectArgs) -> IoResult<Self> {
+        Self::connect_local_daemon_observed(args, None).await
+    }
+
+    #[cfg(windows)]
+    pub async fn connect_local_daemon_observed(
+        args: RemoteAppServerConnectArgs,
+        observer: Option<Arc<dyn RemoteObserver>>,
+    ) -> IoResult<Self> {
         if !matches!(args.endpoint, RemoteAppServerEndpoint::UnixSocket { .. }) {
             return Err(IoError::new(
                 ErrorKind::InvalidInput,
                 "local daemon requires a Unix socket",
             ));
         }
-        Self::connect_with_policy(args, SocketPeerPolicy::NonElevatedCurrentUser).await
+        Self::connect_with_policy(args, SocketPeerPolicy::NonElevatedCurrentUser, observer).await
     }
 
     async fn connect_with_policy(
         args: RemoteAppServerConnectArgs,
         peer_policy: SocketPeerPolicy,
+        observer: Option<Arc<dyn RemoteObserver>>,
     ) -> IoResult<Self> {
         let channel_capacity = args.channel_capacity.max(1);
         let initialize_params = args.initialize_params();
@@ -215,14 +248,26 @@ impl RemoteAppServerClient {
             } => {
                 let (endpoint, stream) =
                     connect_websocket_endpoint(websocket_url, auth_token).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                    observer,
+                )
+                .await
             }
             RemoteAppServerEndpoint::UnixSocket { socket_path } => {
                 let (endpoint, stream) =
                     connect_unix_socket_endpoint(socket_path, peer_policy).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                    observer,
+                )
+                .await
             }
         }
     }
@@ -248,6 +293,7 @@ impl RemoteAppServerClient {
         endpoint: String,
         stream: WebSocketHandshake<S>,
         initialize_params: InitializeParams,
+        observer: Option<Arc<dyn RemoteObserver>>,
     ) -> IoResult<Self>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -264,10 +310,11 @@ impl RemoteAppServerClient {
 
         let (command_tx, mut command_rx) = mpsc::channel::<RemoteClientCommand>(channel_capacity);
         let (event_tx, event_rx) = mpsc::unbounded_channel::<AppServerEvent>();
+        let endpoint_identity = endpoint.clone();
         let worker_handle = tokio::spawn(async move {
             let mut pending_requests =
                 HashMap::<RequestId, oneshot::Sender<IoResult<RequestResult>>>::new();
-            let mut worker_exit_error: Option<(ErrorKind, String)> = None;
+            let mut response_observers = HashMap::<RequestId, ResponseObserver>::new();
             loop {
                 tokio::select! {
                     command = command_rx.recv() => {
@@ -285,6 +332,13 @@ impl RemoteAppServerClient {
                                     )));
                                     continue;
                                 }
+                                if let Some(observer) = &observer {
+                                    match observer.request(&request) {
+                                        Ok(Some(callback)) => { response_observers.insert(request_id.clone(), callback); }
+                                        Ok(None) => {}
+                                        Err(error) => { let _ = response_tx.send(Err(error)); continue; }
+                                    }
+                                }
                                 pending_requests.insert(request_id.clone(), response_tx);
                                 if let Err(err) = write_jsonrpc_message(
                                     &mut stream,
@@ -300,7 +354,8 @@ impl RemoteAppServerClient {
                                     if let Some(response_tx) = pending_requests.remove(&request_id) {
                                         let _ = response_tx.send(Err(err));
                                     }
-                                    let _ = deliver_event(
+                                    let _ = deliver_supervised_event(
+                                                observer.as_deref(),
                                         &event_tx,
                                         AppServerEvent::Disconnected {
                                             message: message.clone(),
@@ -374,10 +429,14 @@ impl RemoteAppServerClient {
                                 match serde_json::from_str::<JSONRPCMessage>(&text) {
                                     Ok(JSONRPCMessage::Response(response)) => {
                                         if let Some(response_tx) = pending_requests.remove(&response.id) {
-                                            let _ = response_tx.send(Ok(Ok(response.result)));
+                                            let result = Ok(Ok(response.result));
+                                            if let Some(callback) = response_observers.remove(&response.id) {
+                                                tokio::spawn(async move { let _ = response_tx.send(callback(result).await); });
+                                            } else { let _ = response_tx.send(result); }
                                         }
                                     }
                                     Ok(JSONRPCMessage::Error(error)) => {
+                                        response_observers.remove(&error.id);
                                         if let Some(response_tx) = pending_requests.remove(&error.id) {
                                             let _ = response_tx.send(Ok(Err(error.error)));
                                         }
@@ -385,7 +444,8 @@ impl RemoteAppServerClient {
                                     Ok(JSONRPCMessage::Notification(notification)) => {
                                         if let Some(event) =
                                             app_server_event_from_notification(notification)
-                                            && let Err(err) = deliver_event(
+                                            && let Err(err) = deliver_supervised_event(
+                                                observer.as_deref(),
                                                 &event_tx,
                                                 event,
                                             )
@@ -399,7 +459,8 @@ impl RemoteAppServerClient {
                                         let method = request.method.clone();
                                         match ServerRequest::try_from(request) {
                                             Ok(request) => {
-                                                if let Err(err) = deliver_event(
+                                                if let Err(err) = deliver_supervised_event(
+                                                observer.as_deref(),
                                                     &event_tx,
                                                     AppServerEvent::ServerRequest(Box::new(request)),
                                                 )
@@ -430,7 +491,8 @@ impl RemoteAppServerClient {
                                                     let message = format!(
                                                         "remote app server at `{endpoint}` write failed: {err_message}"
                                                     );
-                                                    let _ = deliver_event(
+                                                    let _ = deliver_supervised_event(
+                                                observer.as_deref(),
                                                         &event_tx,
                                                         AppServerEvent::Disconnected {
                                                             message: message.clone(),
@@ -447,7 +509,8 @@ impl RemoteAppServerClient {
                                         let message = format!(
                                             "remote app server at `{endpoint}` sent invalid JSON-RPC: {err}"
                                         );
-                                        let _ = deliver_event(
+                                        let _ = deliver_supervised_event(
+                                                observer.as_deref(),
                                             &event_tx,
                                             AppServerEvent::Disconnected {
                                                 message: message.clone(),
@@ -468,7 +531,8 @@ impl RemoteAppServerClient {
                                 let message = format!(
                                     "remote app server at `{endpoint}` disconnected: {reason}"
                                 );
-                                let _ = deliver_event(
+                                let _ = deliver_supervised_event(
+                                                observer.as_deref(),
                                     &event_tx,
                                     AppServerEvent::Disconnected {
                                         message: message.clone(),
@@ -488,7 +552,8 @@ impl RemoteAppServerClient {
                                 let message = format!(
                                     "remote app server at `{endpoint}` transport failed: {err}"
                                 );
-                                let _ = deliver_event(
+                                let _ = deliver_supervised_event(
+                                                observer.as_deref(),
                                     &event_tx,
                                     AppServerEvent::Disconnected {
                                         message: message.clone(),
@@ -501,7 +566,8 @@ impl RemoteAppServerClient {
                                 let message = format!(
                                     "remote app server at `{endpoint}` closed the connection"
                                 );
-                                let _ = deliver_event(
+                                let _ = deliver_supervised_event(
+                                                observer.as_deref(),
                                     &event_tx,
                                     AppServerEvent::Disconnected {
                                         message: message.clone(),
@@ -515,6 +581,9 @@ impl RemoteAppServerClient {
                 }
             }
 
+            if let Some(observer) = &observer {
+                observer.disconnected();
+            }
             let (err_kind, err_message) = worker_exit_error.unwrap_or_else(|| {
                 (
                     ErrorKind::BrokenPipe,
@@ -527,12 +596,24 @@ impl RemoteAppServerClient {
         });
 
         Ok(Self {
+            endpoint_identity,
             command_tx,
             event_rx,
             pending_events: pending_events.into(),
             metadata,
             worker_handle,
         })
+    }
+
+    pub fn server_supports_sovereign_read_head(&self) -> bool {
+        self.metadata.sovereign_read_head
+    }
+    pub fn endpoint_identity(&self) -> &str {
+        &self.endpoint_identity
+    }
+
+    pub fn retain_pending_events(&mut self, keep: impl FnMut(&AppServerEvent) -> bool) {
+        self.pending_events.retain(keep);
     }
 
     pub fn request_handle(&self) -> RemoteAppServerRequestHandle {
@@ -606,6 +687,7 @@ impl RemoteAppServerClient {
 
     pub async fn shutdown(self) -> IoResult<()> {
         let Self {
+            endpoint_identity: _,
             command_tx,
             event_rx,
             pending_events: _pending_events,
@@ -890,6 +972,7 @@ where
                     })?;
                     match message {
                         JSONRPCMessage::Response(response) if response.id == initialize_request_id => {
+                            metadata.sovereign_read_head = response.result.get("sovereignReadHead").and_then(serde_json::Value::as_bool).unwrap_or(false);
                             metadata.server_version = response
                                 .result
                                 .get("userAgent")
@@ -1010,6 +1093,17 @@ fn app_server_event_from_notification(notification: JSONRPCNotification) -> Opti
     }
 }
 
+fn deliver_supervised_event(
+    observer: Option<&dyn RemoteObserver>,
+    event_tx: &mpsc::UnboundedSender<AppServerEvent>,
+    event: AppServerEvent,
+) -> IoResult<()> {
+    if observer.is_some_and(|observer| observer.event(&event)) {
+        return Ok(());
+    }
+    deliver_event(event_tx, event)
+}
+
 fn deliver_event(
     event_tx: &mpsc::UnboundedSender<AppServerEvent>,
     event: AppServerEvent,
@@ -1128,6 +1222,7 @@ mod tests {
             let _ = delivered_tx.send(result);
         });
         let client = RemoteAppServerClient {
+            endpoint_identity: "test".into(),
             command_tx,
             event_rx,
             pending_events: VecDeque::new(),

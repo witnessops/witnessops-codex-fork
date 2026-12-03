@@ -536,6 +536,7 @@ mod tests {
             &mut metadata,
             &RolloutItem::SessionMeta(Box::new(SessionMetaLine {
                 meta: SessionMeta {
+                    sovereign_read_head: false,
                     account_scoped: false,
                     creator_user_id: None,
                     attached_thread: false,
@@ -786,6 +787,7 @@ mod tests {
             &mut metadata,
             &RolloutItem::SessionMeta(Box::new(SessionMetaLine {
                 meta: SessionMeta {
+                    sovereign_read_head: false,
                     account_scoped: false,
                     creator_user_id: None,
                     attached_thread: false,

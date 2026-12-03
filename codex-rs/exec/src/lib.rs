@@ -230,6 +230,7 @@ impl RequestIdSequencer {
 
 struct ExecRunArgs {
     in_process_start_args: InProcessClientStartArgs,
+    sovereign_read_head: bool,
     state_db: Option<StateDbHandle>,
     command: Option<ExecCommand>,
     config: Config,
@@ -276,6 +277,10 @@ fn exec_stderr_env_filter() -> EnvFilter {
 }
 
 pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !cli.sovereign_read_head || cli.remote.is_none(),
+        "--sovereign-read-head requires an embedded app server for exec"
+    );
     if let Some(endpoint) = codex_app_server_client::resolve_remote_endpoint(
         cli.remote.clone(),
         cli.remote_auth_token_env.clone(),
@@ -337,7 +342,22 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         cwd,
         mut add_dir,
         worktree,
+        sovereign_read_head,
     } = shared;
+
+    if sovereign_read_head
+        && (worktree
+            || oss
+            || oss_provider.is_some()
+            || !add_dir.is_empty()
+            || dangerously_bypass_approvals_and_sandbox
+            || is_workload_identity_selected()
+            || std::env::var_os("CODEX_EXEC_SERVER_URL").is_some())
+    {
+        anyhow::bail!(
+            "--sovereign-read-head requires the fixed local owner workspace and managed read-only profile"
+        );
+    }
 
     if worktree {
         if ignore_user_config {
@@ -830,6 +850,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
     };
     run_exec_session(ExecRunArgs {
         in_process_start_args,
+        sovereign_read_head,
         state_db,
         command,
         config,
@@ -933,6 +954,7 @@ async fn load_bootstrap_config_or_exit(
 async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
     let ExecRunArgs {
         in_process_start_args,
+        sovereign_read_head,
         state_db,
         command,
         config,
@@ -1109,13 +1131,17 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         .transpose()?;
 
     let mut request_ids = RequestIdSequencer::new();
-    let client = AppServerClient::InProcess(
-        InProcessAppServerClient::start(in_process_start_args)
-            .await
-            .map_err(|err| {
-                anyhow::anyhow!("failed to initialize in-process app-server client: {err}")
-            })?,
-    );
+    let client = if sovereign_read_head {
+        InProcessAppServerClient::start_sovereign_read_head(
+            in_process_start_args,
+            config.cwd.to_path_buf(),
+        )
+        .await
+    } else {
+        InProcessAppServerClient::start(in_process_start_args).await
+    }
+    .map_err(|err| anyhow::anyhow!("failed to initialize in-process app-server client: {err}"))?;
+    let client = AppServerClient::InProcess(client);
 
     let mut daybreak_enabled = config.daybreak_enabled;
     let mut resumed_workspace_roots = None;

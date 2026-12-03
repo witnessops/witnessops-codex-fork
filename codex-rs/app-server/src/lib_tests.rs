@@ -16,6 +16,36 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use pretty_assertions::assert_eq;
 
 #[test]
+fn sovereign_read_head_refuses_mcp_launch_overrides() {
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Launch {
+        #[command(flatten)]
+        args: super::PluginMcpLaunchArgs,
+    }
+
+    let launch =
+        Launch::try_parse_from(["server", "--mcp-launch-cwd", "test", "/bin/test", "/tmp"])
+            .expect("parse launch arguments");
+    let mut options = super::AppServerRuntimeOptions {
+        plugin_mcp_launch: launch.args,
+        remote_control_startup_mode: super::RemoteControlStartupMode::DisabledEphemeral,
+        ..Default::default()
+    };
+    options.validate_owner_mode().expect("normal launch");
+    options.dynamic_tool_owner_mode = super::DynamicToolOwnerMode::SovereignReadHead;
+    let error = options
+        .validate_owner_mode()
+        .expect_err("owner rejects override");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    options.plugin_mcp_launch = Default::default();
+    options
+        .validate_owner_mode()
+        .expect("owner with fixed launch");
+}
+
+#[test]
 fn shutdown_waits_for_admitted_requests_but_force_remains_available() {
     let admission = TurnAdmission::default();
     let active = admission.subscribe_active();

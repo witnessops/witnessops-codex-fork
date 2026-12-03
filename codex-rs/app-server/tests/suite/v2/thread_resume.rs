@@ -4932,6 +4932,7 @@ async fn thread_resume_prefers_persisted_git_metadata_for_local_threads() -> Res
     std::fs::create_dir_all(rollout_dir)?;
     let session_meta = SessionMeta {
         account_scoped: false,
+        sovereign_read_head: false,
         attached_thread: false,
         creator_user_id: None,
         creator_account_id: None,

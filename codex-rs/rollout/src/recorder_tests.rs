@@ -215,6 +215,7 @@ async fn state_db_init_backfills_before_returning() -> anyhow::Result<()> {
 
     let session_meta_line = SessionMetaLine {
         meta: SessionMeta {
+            sovereign_read_head: false,
             account_scoped: false,
             attached_thread: false,
             creator_user_id: None,

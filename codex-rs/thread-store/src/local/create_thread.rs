@@ -39,6 +39,7 @@ pub(super) async fn create_thread(
             params.base_instructions,
             params.dynamic_tools,
         )
+        .with_sovereign_read_head(params.sovereign_read_head)
         .with_creator(
             params.creator_user_id,
             params.creator_account_id,

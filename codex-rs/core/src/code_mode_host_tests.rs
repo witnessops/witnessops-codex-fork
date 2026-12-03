@@ -32,6 +32,10 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 20);
 #[path = "code_mode_host_lifecycle_tests.rs"]
 mod lifecycle;
 
+#[cfg(target_os = "linux")]
+#[path = "sovereign_code_mode_timeout_tests.rs"]
+mod sovereign_timeout;
+
 async fn execute(
     session: &Arc<dyn CodeModeSession>,
     source: &str,
