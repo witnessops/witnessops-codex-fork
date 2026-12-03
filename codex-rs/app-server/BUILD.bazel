@@ -24,11 +24,11 @@ codex_rust_crate(
         "app-server-unit-tests": 8,
     },
     test_tags = ["no-sandbox"],
-    unit_test_env = {"CODEX_BAZEL_ISOLATED_LINUX_FILTERS": ",".join(SERVER_FIXTURES)},
     test_threads = select({
         "@platforms//os:macos": 1,
         "//conditions:default": 0,
     }),
+    unit_test_env = {"CODEX_BAZEL_ISOLATED_LINUX_FILTERS": ",".join(SERVER_FIXTURES)},
 )
 
 release_binary(

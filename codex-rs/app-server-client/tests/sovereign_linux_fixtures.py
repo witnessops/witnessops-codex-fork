@@ -37,16 +37,39 @@ def namespace(root, binaries):
     uid, gid = os.getuid(), os.getgid()
     for alias in ("bin", "sbin", "lib", "lib64"):
         (root / alias).symlink_to("usr/" + alias)
-    for path in ("etc", "dev", "proc", "sys", "run", "var", "home/test", "canaries",
-                 "tmp", "target/release/examples", OWNER_CWD.lstrip("/")):
+    for path in (
+        "etc",
+        "dev",
+        "proc",
+        "sys",
+        "run",
+        "var",
+        "home/test",
+        "canaries",
+        "tmp",
+        "target/release/examples",
+        OWNER_CWD.lstrip("/"),
+    ):
         (root / path).mkdir(parents=True, exist_ok=True)
     command = [
-        "/usr/bin/podman", "--remote=false", "run", "--rm", "--pull=never",
-        "--network=none", "--read-only", "--read-only-tmpfs=false",
-        "--userns=keep-id", f"--user={uid}:{gid}", "--cap-drop=ALL",
-        "--security-opt=no-new-privileges", "--http-proxy=false", "--umask=0077",
-        "--tmpfs", "/tmp:rw,exec,mode=1777",
-        "--workdir=/tmp", "--entrypoint=/usr/bin/env",
+        "/usr/bin/podman",
+        "--remote=false",
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network=none",
+        "--read-only",
+        "--read-only-tmpfs=false",
+        "--userns=keep-id",
+        f"--user={uid}:{gid}",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--http-proxy=false",
+        "--umask=0077",
+        "--tmpfs",
+        "/tmp:rw,exec,mode=1777",
+        "--workdir=/tmp",
+        "--entrypoint=/usr/bin/env",
     ]
     for private in ("home/test", "canaries"):
         directory = root / private
@@ -91,7 +114,9 @@ def run_suite(command, binary, test_filter, extra=()):
     )
     print(completed.stdout, flush=True)
     if completed.returncode:
-        raise SystemExit(f"{binary} {test_filter} exited with status {completed.returncode}")
+        raise SystemExit(
+            f"{binary} {test_filter} exited with status {completed.returncode}"
+        )
     if not re.search(r"^test result: ok\. [1-9][0-9]* passed;", completed.stdout, re.M):
         raise SystemExit(f"No passing tests matched {binary} {test_filter}")
 
@@ -111,8 +136,12 @@ def main():
         for test_filter in args.server_filter:
             run_suite(command, "app-server-tests", test_filter)
             if test_filter.endswith("sovereign_warm_resume_tests::"):
-                run_suite(command, "app-server-tests", test_filter + "descendant_cleanup::",
-                          ("WOPS_DESCENDANT_SETSID=1",))
+                run_suite(
+                    command,
+                    "app-server-tests",
+                    test_filter + "descendant_cleanup::",
+                    ("WOPS_DESCENDANT_SETSID=1",),
+                )
         for test_filter in args.client_filter:
             run_suite(command, "app-server-client-tests", test_filter)
 

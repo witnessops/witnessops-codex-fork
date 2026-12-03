@@ -1,18 +1,27 @@
 //! Observe a real gRPC helper exit while a foreground cell operation is pending.
-use super::{CodeModeHostRecorder, ProcessOwnedGrpcCodeModeSessionProvider, TEST_TIMEOUT, execute};
+use super::CodeModeHostRecorder;
+use super::ProcessOwnedGrpcCodeModeSessionProvider;
+use super::TEST_TIMEOUT;
+use super::execute;
 use anyhow::Result;
-use codex_code_mode::{
-    CodeModeSessionProvider, ExecuteRequest, FunctionCallOutputContentItem,
-    NoopCodeModeSessionDelegate, RuntimeResponse,
-};
+use codex_code_mode::CodeModeSessionProvider;
+use codex_code_mode::ExecuteRequest;
+use codex_code_mode::FunctionCallOutputContentItem;
+use codex_code_mode::NoopCodeModeSessionDelegate;
+use codex_code_mode::RuntimeResponse;
 use codex_code_mode::WaitRequest;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::io::AsyncBufReadExt;
+use tokio::io::BufReader;
+use tokio::io::Lines;
+use tokio::process::Child;
+use tokio::process::ChildStdout;
+use tokio::process::Command;
 use tokio::time::timeout;
 // The observer only sends SIGSTOP through the pinned pidfd. Production timeout
 // handling must kill/reap the helper; the observer never sends a kill signal.

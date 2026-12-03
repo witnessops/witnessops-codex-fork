@@ -5,15 +5,16 @@ use crate::SovereignCallbackSupervisor;
 use crate::sovereign_supervisor;
 use codex_app_server_protocol::JSONRPCRequest;
 use codex_app_server_remote_client as wire;
-use std::io::{Error as IoError, Result as IoResult};
+use std::io::Error as IoError;
+use std::io::Result as IoResult;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use wire::{
-    RemoteAppServerConnectArgs, RemoteAppServerEndpoint, RemoteAppServerRequestHandle,
-    websocket_url_supports_auth_token,
-};
+pub use wire::RemoteAppServerConnectArgs;
+pub use wire::RemoteAppServerEndpoint;
+pub use wire::RemoteAppServerRequestHandle;
+pub use wire::websocket_url_supports_auth_token;
 
 struct Observer(sovereign_supervisor::WeakSovereignSlot);
 
