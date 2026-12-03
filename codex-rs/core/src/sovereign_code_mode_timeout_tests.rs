@@ -1,9 +1,19 @@
 //! Observe a real gRPC helper exit while a foreground cell operation is pending.
-use super::*;
+use super::{CodeModeHostRecorder, ProcessOwnedGrpcCodeModeSessionProvider, TEST_TIMEOUT, execute};
+use anyhow::Result;
+use codex_code_mode::{
+    CodeModeSessionProvider, ExecuteRequest, FunctionCallOutputContentItem,
+    NoopCodeModeSessionDelegate, RuntimeResponse,
+};
 use codex_code_mode::WaitRequest;
+use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdout};
+use tokio::process::{Child, ChildStdout, Command};
+use tokio::time::timeout;
 // The observer only sends SIGSTOP through the pinned pidfd. Production timeout
 // handling must kill/reap the helper; the observer never sends a kill signal.
 const WATCH_SCRIPT: &str = r#"

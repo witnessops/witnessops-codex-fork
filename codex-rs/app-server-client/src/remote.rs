@@ -33,7 +33,7 @@ impl wire::RemoteObserver for Observer {
                 if let Some(owner) = owner.or_else(|| sovereign_supervisor::get(&slot)) {
                     owner.response(&method, &result, execution.as_ref()).await?;
                 }
-                Ok(result)
+                result
             })
         })))
     }

@@ -315,6 +315,7 @@ impl RemoteAppServerClient {
             let mut pending_requests =
                 HashMap::<RequestId, oneshot::Sender<IoResult<RequestResult>>>::new();
             let mut response_observers = HashMap::<RequestId, ResponseObserver>::new();
+            let mut worker_exit_error: Option<(ErrorKind, String)> = None;
             loop {
                 tokio::select! {
                     command = command_rx.recv() => {
@@ -334,9 +335,14 @@ impl RemoteAppServerClient {
                                 }
                                 if let Some(observer) = &observer {
                                     match observer.request(&request) {
-                                        Ok(Some(callback)) => { response_observers.insert(request_id.clone(), callback); }
+                                        Ok(Some(callback)) => {
+                                            response_observers.insert(request_id.clone(), callback);
+                                        }
                                         Ok(None) => {}
-                                        Err(error) => { let _ = response_tx.send(Err(error)); continue; }
+                                        Err(error) => {
+                                            let _ = response_tx.send(Err(error));
+                                            continue;
+                                        }
                                     }
                                 }
                                 pending_requests.insert(request_id.clone(), response_tx);
@@ -355,7 +361,7 @@ impl RemoteAppServerClient {
                                         let _ = response_tx.send(Err(err));
                                     }
                                     let _ = deliver_supervised_event(
-                                                observer.as_deref(),
+                                        observer.as_deref(),
                                         &event_tx,
                                         AppServerEvent::Disconnected {
                                             message: message.clone(),
@@ -431,8 +437,13 @@ impl RemoteAppServerClient {
                                         if let Some(response_tx) = pending_requests.remove(&response.id) {
                                             let result = Ok(Ok(response.result));
                                             if let Some(callback) = response_observers.remove(&response.id) {
-                                                tokio::spawn(async move { let _ = response_tx.send(callback(result).await); });
-                                            } else { let _ = response_tx.send(result); }
+                                                // Keep the socket pump available for cleanup RPCs.
+                                                tokio::spawn(async move {
+                                                    let _ = response_tx.send(callback(result).await);
+                                                });
+                                            } else {
+                                                let _ = response_tx.send(result);
+                                            }
                                         }
                                     }
                                     Ok(JSONRPCMessage::Error(error)) => {
@@ -460,7 +471,7 @@ impl RemoteAppServerClient {
                                         match ServerRequest::try_from(request) {
                                             Ok(request) => {
                                                 if let Err(err) = deliver_supervised_event(
-                                                observer.as_deref(),
+                                                    observer.as_deref(),
                                                     &event_tx,
                                                     AppServerEvent::ServerRequest(Box::new(request)),
                                                 )
@@ -492,7 +503,7 @@ impl RemoteAppServerClient {
                                                         "remote app server at `{endpoint}` write failed: {err_message}"
                                                     );
                                                     let _ = deliver_supervised_event(
-                                                observer.as_deref(),
+                                                        observer.as_deref(),
                                                         &event_tx,
                                                         AppServerEvent::Disconnected {
                                                             message: message.clone(),
@@ -510,7 +521,7 @@ impl RemoteAppServerClient {
                                             "remote app server at `{endpoint}` sent invalid JSON-RPC: {err}"
                                         );
                                         let _ = deliver_supervised_event(
-                                                observer.as_deref(),
+                                            observer.as_deref(),
                                             &event_tx,
                                             AppServerEvent::Disconnected {
                                                 message: message.clone(),
@@ -532,7 +543,7 @@ impl RemoteAppServerClient {
                                     "remote app server at `{endpoint}` disconnected: {reason}"
                                 );
                                 let _ = deliver_supervised_event(
-                                                observer.as_deref(),
+                                    observer.as_deref(),
                                     &event_tx,
                                     AppServerEvent::Disconnected {
                                         message: message.clone(),
@@ -553,7 +564,7 @@ impl RemoteAppServerClient {
                                     "remote app server at `{endpoint}` transport failed: {err}"
                                 );
                                 let _ = deliver_supervised_event(
-                                                observer.as_deref(),
+                                    observer.as_deref(),
                                     &event_tx,
                                     AppServerEvent::Disconnected {
                                         message: message.clone(),
@@ -567,7 +578,7 @@ impl RemoteAppServerClient {
                                     "remote app server at `{endpoint}` closed the connection"
                                 );
                                 let _ = deliver_supervised_event(
-                                                observer.as_deref(),
+                                    observer.as_deref(),
                                     &event_tx,
                                     AppServerEvent::Disconnected {
                                         message: message.clone(),
@@ -1187,6 +1198,7 @@ mod tests {
         });
         let worker_abort_handle = worker_handle.abort_handle();
         let client = RemoteAppServerClient {
+            endpoint_identity: "test".into(),
             command_tx,
             event_rx,
             pending_events: VecDeque::new(),
