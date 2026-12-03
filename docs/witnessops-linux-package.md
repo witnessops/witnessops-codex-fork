@@ -36,13 +36,77 @@ python3 -B "$security_cli/scripts/stage-codex-wops-native.py" \
   --source "$PWD" --voice-source-head "$(git rev-parse HEAD)" \
   --package-dir "$build_root/bundle/package" \
   --build-receipt "$build_root/bundle/package-build.json" \
-  --output-root "$build_root/native-candidates"
+  --output-root "$build_root/native-candidates" > "$build_root/native-stage.json"
 ```
 
-Retain the returned candidate path and manifest SHA-256. For a private installation, bind that exact candidate and hash in a reviewed copy of the laptop router and its private selection file. Use the Security CLI installer's `--native --stage-only` with that router, its `--router-support` files and a private `--prefix`. Select the returned release inside that prefix with `--select-release`. Run its `bin/codex-wops --project codex-fork --doctor` and compare the reported executable hash to the staged manifest. Test the packaged MCP client against the loopback refresh fixture and the voice path using its prepared runtime.
+### Rehearse selection and rollback in a private prefix
 
-Before switching the installed laptop launcher, retain the previous launcher release, router bytes and native-selection record. The Founder approves the exact installed switch after private verification. For rollback, restore the previous router and selection together, reselect the retained launcher release, and check its runtime version and SHA-256 with doctor. The [launcher guide](https://github.com/witnessops/witnessops-security-cli/blob/main/docs/commands/codex-wops.md) describes the coordinated installation on a sibling checkout.
+Use Bash and `jq`. Set `installer` to the retained **0.3.1** `scripts/install-codex-wops.py` with its matching `bin/` source tree. The 0.3.1 installer used on this laptop has SHA-256 `c381f1ae1682242528442b4b6f4f9afd9135aeb200c9cbc6f6481c82aa95078a`. The current Security CLI checkout supplies the stager. Its [launcher guide](https://github.com/witnessops/witnessops-security-cli/blob/main/docs/commands/codex-wops.md) describes the installer and router handoff.
+
+Set `private` to a new operator-owned directory containing the private `laptop` wrapper, `laptop.py`, `ROUTES.json` and `selection.json`. Use canonical absolute paths. The executable wrapper must call this private `laptop.py`. Start with the previous reviewed router and selection, with `NATIVE_SELECTION` pointing to `$private/selection.json` and `NATIVE_ROOT` pointing to the previous candidate's parent. Preserve the wrapper and registry throughout the rehearsal.
+
+Set `admitted_router` to a separately prepared, reviewed copy of the voice-capable router. Its `NATIVE_ROOT` must match the new candidate's parent, its `NATIVE_SELECTION` must point to the same private selection file, and `NATIVE_VOICE_BUILDS` must map the exact staged manifest SHA-256 to its full fork commit. An empty admission map refuses the package. Keep this review copy with the candidate.
+
+```bash
+set -euo pipefail
+umask 077
+prefix="$private/prefix"
+entry="$prefix/bin/codex-wops"
+install_launcher() { /usr/bin/python3 -IB "$installer" --prefix "$prefix" "$@"; }
+stage_launcher() {
+  install_launcher --native --stage-only --router "$private/laptop" \
+    --router-support "$private/laptop.py" --router-support "$private/ROUTES.json"
+}
+readback() {
+  "$entry" --project codex-fork --doctor > "$private/$1-doctor.json"
+  "$private/laptop" codex codex-fork --dry-run --codex-wops-runtime > "$private/$1-route.json"
+  jq -e -s 'def identity: .launch | {executable, runtime_sha256, candidate_manifest_sha256};
+    (.[0] | identity) == (.[1] | identity)' "$private/$1-"{doctor,route}.json >/dev/null
+}
+
+previous=$(stage_launcher | jq -er 'select(.activated == false) | .release')
+install_launcher --select-release "$previous"
+readback previous
+cp -p "$private/laptop.py" "$private/previous-laptop.py"
+cp -p "$private/selection.json" "$private/previous-selection.json"
+```
+
+In the same shell, select the candidate, compare both readbacks with the staged manifest, then restore the previous private pair. The exit trap also runs rollback if a check fails.
+
+```bash
+candidate=$(jq -er '.candidate' "$build_root/native-stage.json")
+digest=$(jq -er '.manifest_sha256' "$build_root/native-stage.json")
+test "$(sha256sum "$candidate/manifest.json" | cut -d' ' -f1)" = "$digest"
+binary="$candidate/runtime/bin/codex"
+runtime_hash=$(jq -er '.files["runtime/bin/codex"]' "$candidate/manifest.json")
+rollback() {
+  cp -p "$private/previous-laptop.py" "$private/laptop.py"
+  cp -p "$private/previous-selection.json" "$private/selection.json"
+  install_launcher --select-release "$previous"
+  readback rollback
+  cmp <(jq -S '.launch | {executable, runtime_sha256, candidate_manifest_sha256}' "$private/previous-doctor.json") \
+      <(jq -S '.launch | {executable, runtime_sha256, candidate_manifest_sha256}' "$private/rollback-doctor.json")
+}
+trap rollback EXIT
+install -m 600 "$admitted_router" "$private/laptop.py"
+jq -n --arg name "${candidate##*/}" --arg sha "$digest" \
+  '{schema_version: 1, candidate: $name, manifest_sha256: $sha}' > "$private/next-selection.json"
+mv "$private/next-selection.json" "$private/selection.json"
+next=$(stage_launcher | jq -er 'select(.activated == false) | .release')
+test "$(readlink -f "$entry")" = "$previous/codex-wops"
+install_launcher --select-release "$next"
+readback candidate
+jq -e --arg exe "$binary" --arg runtime "$runtime_hash" --arg manifest "$digest" \
+  '.launch | .executable == $exe and .runtime_sha256 == $runtime and .candidate_manifest_sha256 == $manifest' \
+  "$private/candidate-doctor.json"
+trap - EXIT
+rollback
+```
+
+Test the packaged CLI with the loopback OAuth fixture and the prepared voice runtime. Keep both retained launcher releases, their manifests, the router and selection pairs, and the doctor and route readbacks. Switching the installed laptop requires the Founder's GO for its exact candidate, router, native selection and launcher. Stage that launcher against the installed router paths during the authorized switch. Its manifest binds those paths and file hashes.
 
 ## Use the fork
 
 Start `codex-wops --project codex-fork` for normal development. The packaged CLI also accepts `--sovereign-read-head` in the admitted codex-ops checkout for the restricted Linux foreground reader. Its [client contract](../codex-rs/app-server-client/README.md#sovereign-read-head-callback-owner) describes the allowed tool and callback lifecycle.
+
+For the approved attended voice check, run the installed launcher's doctor first and record its selected executable and hash. Open the same launcher interactively and enter `/voice`. Speak a short phrase and confirm the session received it. Listen for an audible reply from the selected output device. Enter `/voice stop`, confirm the session closes and the helper exits, and record the operator's observations. A hosted voice session needs authorization to use the account and send microphone audio.

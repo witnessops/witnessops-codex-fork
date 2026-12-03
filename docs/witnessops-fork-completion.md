@@ -94,7 +94,8 @@ installed checks and record the attended voice result.
 ## Completion record
 
 Keep the full fork commit, package manifest SHA-256, CLI and voice-host hashes,
-stager and router identities, required PR run links and conclusions, and the
+stager and router identities, PR head and tested merge commit, required PR run
+links and conclusions, and the
 private rollback result together. Record the actual installed launcher and
 selected executable paths, the observed executable hash, and the operator's
 audio observations. Each phase stays open until its acceptance evidence is
