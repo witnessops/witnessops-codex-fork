@@ -1,3 +1,15 @@
+# WitnessOps Codex CLI
+
+This fork carries the WitnessOps foreground callback owner and MCP OAuth refresh changes on OpenAI Codex 0.173.0. On ops-laptop-03, open the selected native fork with `codex-wops --project codex-fork`. To inspect the selected runtime, including its version and hash, run:
+
+```sh
+/home/karol/.local/bin/codex-wops --project codex-fork --doctor
+```
+
+For a clean Linux build, private installation, and rollback, follow [Build the WitnessOps package](docs/witnessops-linux-package.md). For the restricted `--sovereign-read-head` workflow, see the [owner-mode contract](codex-rs/app-server-client/README.md#sovereign-read-head-callback-owner). Ordinary sessions use the normal Codex interface.
+
+## Upstream Codex CLI
+
 <p align="center"><strong>Codex CLI</strong> is a coding agent from OpenAI that runs locally on your computer.
 <p align="center">
   <img src="https://github.com/openai/codex/blob/main/.github/codex-cli-splash.png" alt="Codex CLI splash" width="80%" />
@@ -11,7 +23,7 @@ If you want Codex in your code editor (VS Code, Cursor, Windsurf), <a href="http
 
 ## Quickstart
 
-### Installing and running Codex CLI
+### Installing and running upstream OpenAI Codex
 
 Run the following on Mac or Linux to install Codex CLI:
 

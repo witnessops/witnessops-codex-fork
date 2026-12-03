@@ -3,6 +3,8 @@ load("//:defs.bzl", "codex_rust_crate")
 codex_rust_crate(
     name = "voice-host",
     binaries_with_build_commit = ["codex-voice-host"],
+    # Bazel supplies the helper's relative runpath via the native voice link inputs.
+    build_script_enabled = False,
     binary_unit_test_windows_runtime = select({
         "@llvm//constraints/windows/abi:msvc": "//third_party/voice:native_runtime",
         "//conditions:default": None,
