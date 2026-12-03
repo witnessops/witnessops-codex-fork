@@ -636,7 +636,7 @@ pub(super) fn lose_first_ack_receipt(
             );
             let result = real.request(*request).await;
             if acknowledgement
-                && result.as_ref().is_ok_and(|inner| inner.is_ok())
+                && result.as_ref().is_ok_and(Result::is_ok)
                 && !observed.swap(true, Ordering::SeqCst)
             {
                 let _ = response_tx.send(Err(IoError::new(

@@ -245,11 +245,13 @@ impl SovereignCallbackSupervisor {
             generation,
             receive,
             status_tx,
-            Arc::clone(&phase),
-            Arc::clone(&threads),
-            Arc::clone(&inflight),
-            Arc::clone(&turns),
-            Arc::clone(&epoch),
+            SupervisorState {
+                phase: Arc::clone(&phase),
+                threads: Arc::clone(&threads),
+                inflight: Arc::clone(&inflight),
+                turns: Arc::clone(&turns),
+                epoch: Arc::clone(&epoch),
+            },
         ));
         Ok(Self {
             inner: Arc::new(SupervisorInner {
@@ -702,16 +704,27 @@ impl SovereignCallbackSupervisor {
     }
 }
 
-async fn run(
-    mut owner: SovereignCallbackClient,
-    generation: String,
-    mut commands: mpsc::UnboundedReceiver<Command>,
-    status: watch::Sender<SovereignSupervisorStatus>,
+// Shared with the handle without keeping the command sender alive.
+struct SupervisorState {
     phase: Arc<AtomicU8>,
     threads: Arc<Mutex<HashSet<String>>>,
     inflight: Arc<AtomicUsize>,
     turns: Arc<Mutex<Turns>>,
     epoch: Arc<AtomicU64>,
+}
+
+async fn run(
+    mut owner: SovereignCallbackClient,
+    generation: String,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    status: watch::Sender<SovereignSupervisorStatus>,
+    SupervisorState {
+        phase,
+        threads,
+        inflight,
+        turns,
+        epoch,
+    }: SupervisorState,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(20));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -853,32 +866,30 @@ mod tests {
     use codex_app_server_protocol::DynamicToolCallParams;
     use pretty_assertions::assert_eq;
 
-    fn fixture() -> (
+    fn fixture() -> io::Result<(
         tempfile::TempDir,
         AppServerRequestHandle,
         mpsc::Receiver<ClientCommand>,
-    ) {
-        let root = tempfile::tempdir().unwrap();
+    )> {
+        let root = tempfile::tempdir()?;
         let git = root.path().join(".git");
-        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
-        std::fs::create_dir_all(git.join("objects")).unwrap();
-        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(git.join("refs/heads"))?;
+        std::fs::create_dir_all(git.join("objects"))?;
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n")?;
         std::fs::write(
             git.join("refs/heads/main"),
             "0123456789abcdef0123456789abcdef01234567\n",
-        )
-        .unwrap();
+        )?;
         std::fs::write(
             git.join("config"),
             "[core]\nrepositoryformatversion = 0\nbare = false\n",
-        )
-        .unwrap();
+        )?;
         let (command_tx, commands) = mpsc::channel(32);
-        (
+        Ok((
             root,
             AppServerRequestHandle::InProcess(InProcessAppServerRequestHandle { command_tx }),
             commands,
-        )
+        ))
     }
     fn scope_response() -> serde_json::Value {
         serde_json::json!({
@@ -889,8 +900,8 @@ mod tests {
     }
 
     #[test]
-    fn native_owner_rejects_other_root_and_mismatched_thread_scope() {
-        let (_root, handle, _commands) = fixture();
+    fn native_owner_rejects_other_root_and_mismatched_thread_scope() -> anyhow::Result<()> {
+        let (_root, handle, _commands) = fixture()?;
         assert!(
             SovereignCallbackSupervisor::start(
                 handle,
@@ -916,12 +927,13 @@ mod tests {
                 "scope mismatch admitted: {field}"
             );
         }
+        Ok(())
     }
 
     #[tokio::test]
-    async fn mismatched_thread_response_never_admits_execution() {
+    async fn mismatched_thread_response_never_admits_execution() -> anyhow::Result<()> {
         for method in ["thread/start", "thread/resume", "thread/fork"] {
-            let (root, handle, _commands) = fixture();
+            let (root, handle, _commands) = fixture()?;
             let owner = SovereignCallbackSupervisor::start_inner(
                 handle,
                 root.path().to_owned(),
@@ -949,27 +961,27 @@ mod tests {
             assert!(owner.status().calls.is_empty());
             owner.drain().await.unwrap();
         }
+        Ok(())
     }
 
-    async fn admit(owner: &SovereignCallbackSupervisor) {
+    async fn admit(owner: &SovereignCallbackSupervisor) -> io::Result<()> {
         owner
             .response("thread/start", &Ok(Ok(scope_response())), None)
             .await
-            .unwrap();
     }
-    async fn until(mut predicate: impl FnMut() -> bool) {
+    async fn until(mut predicate: impl FnMut() -> bool) -> Result<(), tokio::time::error::Elapsed> {
         tokio::time::timeout(Duration::from_secs(3), async {
             while !predicate() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
-        .unwrap();
     }
 
     #[tokio::test]
-    async fn closing_admits_already_issued_thread_response_and_waits_for_execution_lease() {
-        let (root, handle, _commands) = fixture();
+    async fn closing_admits_already_issued_thread_response_and_waits_for_execution_lease()
+    -> anyhow::Result<()> {
+        let (root, handle, _commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle,
             root.path().to_owned(),
@@ -981,8 +993,8 @@ mod tests {
         assert!(owner.check_method("thread/start", None).is_ok());
         let drain_owner = owner.clone();
         let drain = tokio::spawn(async move { drain_owner.drain().await });
-        until(|| owner.inner.phase.load(Ordering::Acquire) == CLOSING).await;
-        admit(&owner).await;
+        until(|| owner.inner.phase.load(Ordering::Acquire) == CLOSING).await?;
+        admit(&owner).await?;
         assert!(!drain.is_finished());
         assert!(owner.check_method("turn/start", None).is_err());
         drop(execution);
@@ -991,11 +1003,12 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_is_read_only_and_binds_resume_to_retained_threads() {
-        let (root, handle, _commands) = fixture();
+    async fn recovery_is_read_only_and_binds_resume_to_retained_threads() -> anyhow::Result<()> {
+        let (root, handle, _commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle,
             root.path().to_owned(),
@@ -1003,7 +1016,7 @@ mod tests {
             false,
         )
         .unwrap();
-        admit(&owner).await;
+        admit(&owner).await?;
         owner.inner.phase.store(RECOVERY_ONLY, Ordering::Release);
         for method in [
             "turn/start",
@@ -1072,11 +1085,13 @@ mod tests {
             );
         }
         owner.drain().await.unwrap();
+        Ok(())
     }
 
     #[tokio::test]
-    async fn superseded_transport_slot_cannot_disconnect_or_admit_on_new_attachment() {
-        let (root, handle, _commands) = fixture();
+    async fn superseded_transport_slot_cannot_disconnect_or_admit_on_new_attachment()
+    -> anyhow::Result<()> {
+        let (root, handle, _commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle,
             root.path().to_owned(),
@@ -1111,11 +1126,12 @@ mod tests {
                 .is_err()
         );
         super::owner(&new).unwrap().drain().await.unwrap();
+        Ok(())
     }
 
     #[tokio::test]
-    async fn disconnect_during_status_preflight_prevents_process_spawn() {
-        let (root, handle, mut commands) = fixture();
+    async fn disconnect_during_status_preflight_prevents_process_spawn() -> anyhow::Result<()> {
+        let (root, handle, mut commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle.clone(),
             root.path().to_owned(),
@@ -1123,7 +1139,7 @@ mod tests {
             false,
         )
         .unwrap();
-        admit(&owner).await;
+        admit(&owner).await?;
         let (entered_tx, entered_rx) = oneshot::channel();
         let (release_tx, release_rx) = oneshot::channel();
         let server = tokio::spawn(async move {
@@ -1172,7 +1188,7 @@ mod tests {
             .unwrap();
         owner.disconnected();
         release_tx.send(()).unwrap();
-        until(|| !owner.status().calls.is_empty()).await;
+        until(|| !owner.status().calls.is_empty()).await?;
         assert_eq!(owner.status().calls[0].execution_count, 0);
         assert_eq!(owner.status().calls[0].process_id, None);
         owner.reconnect("fixture", handle.clone()).await.unwrap();
@@ -1185,12 +1201,13 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        Ok(())
     }
 
     #[tokio::test]
     async fn pending_drain_retains_stop_intent_and_retries_interrupt_only_after_verified_reconnect()
-    {
-        let (root, handle, mut commands) = fixture();
+    -> anyhow::Result<()> {
+        let (root, handle, mut commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle.clone(),
             root.path().to_owned(),
@@ -1198,7 +1215,7 @@ mod tests {
             false,
         )
         .unwrap();
-        admit(&owner).await;
+        admit(&owner).await?;
         let attempts = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&attempts);
         let server = tokio::spawn(async move {
@@ -1252,10 +1269,10 @@ mod tests {
                 .first()
                 .is_some_and(|call| call.state == CallbackState::Acknowledged)
         })
-        .await;
+        .await?;
         let draining_owner = owner.clone();
         let draining = tokio::spawn(async move { draining_owner.drain().await });
-        until(|| attempts.load(Ordering::Acquire) == 1).await;
+        until(|| attempts.load(Ordering::Acquire) == 1).await?;
         owner.disconnected();
         tokio::time::sleep(Duration::from_millis(80)).await;
         assert!(!draining.is_finished());
@@ -1275,6 +1292,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        Ok(())
     }
 
     fn resume_with_turns(turns: serde_json::Value) -> serde_json::Value {
@@ -1283,28 +1301,27 @@ mod tests {
         response
     }
 
-    async fn retained_turn_fixture() -> (
+    async fn retained_turn_fixture() -> io::Result<(
         tempfile::TempDir,
         SovereignCallbackSupervisor,
         mpsc::Receiver<ClientCommand>,
-    ) {
-        let (root, handle, commands) = fixture();
+    )> {
+        let (root, handle, commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle,
             root.path().to_owned(),
             "fixture".into(),
             false,
-        )
-        .unwrap();
-        admit(&owner).await;
+        )?;
+        admit(&owner).await?;
         owner.inner.phase.store(RECOVERY_ONLY, Ordering::Release);
         owner
             .inner
             .turns
             .lock()
-            .unwrap()
+            .map_err(|_| io::Error::other("fixture turn lock poisoned"))?
             .started("thread".into(), "turn".into());
-        (root, owner, commands)
+        Ok((root, owner, commands))
     }
 
     async fn observe_resume(
@@ -1321,9 +1338,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn recovery_resume_terminal_status_reconciles_exact_turn_once() {
+    async fn recovery_resume_terminal_status_reconciles_exact_turn_once() -> anyhow::Result<()> {
         for status in ["completed", "interrupted", "failed"] {
-            let (_root, owner, _commands) = retained_turn_fixture().await;
+            let (_root, owner, _commands) = retained_turn_fixture().await?;
             let response = resume_with_turns(serde_json::json!([{"id":"turn","status":status}]));
             observe_resume(&owner, response.clone()).await.unwrap();
             assert!(
@@ -1402,10 +1419,12 @@ mod tests {
                 .completed("thread".into(), "newer-turn".into());
             owner.drain().await.unwrap();
         }
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_resume_unknown_omitted_paginated_and_wrong_identity_remain_pending() {
+    async fn recovery_resume_unknown_omitted_paginated_and_wrong_identity_remain_pending()
+    -> anyhow::Result<()> {
         for turns in [
             serde_json::Value::Null,
             serde_json::json!([]),
@@ -1415,7 +1434,7 @@ mod tests {
             serde_json::json!([{"status":"completed"}]),
             serde_json::json!([{"id":"different-turn","status":"completed"}]),
         ] {
-            let (_root, owner, _commands) = retained_turn_fixture().await;
+            let (_root, owner, _commands) = retained_turn_fixture().await?;
             let mut response = resume_with_turns(turns.clone());
             response["turnsBackwardsCursor"] = serde_json::json!("more-history");
             observe_resume(&owner, response).await.unwrap();
@@ -1432,7 +1451,7 @@ mod tests {
                 "unknown/omitted/other turn evidence cleared the obligation: {turns}"
             );
         }
-        let (_root, owner, _commands) = retained_turn_fixture().await;
+        let (_root, owner, _commands) = retained_turn_fixture().await?;
         owner
             .inner
             .threads
@@ -1458,11 +1477,13 @@ mod tests {
         omitted["thread"].as_object_mut().unwrap().remove("turns");
         observe_resume(&owner, omitted).await.unwrap();
         assert_eq!(owner.inner.turns.lock().unwrap().active.len(), 2);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_resume_stale_scope_unbound_and_error_evidence_remain_pending() {
-        let (_root, owner, _commands) = retained_turn_fixture().await;
+    async fn recovery_resume_stale_scope_unbound_and_error_evidence_remain_pending()
+    -> anyhow::Result<()> {
+        let (_root, owner, _commands) = retained_turn_fixture().await?;
         let terminal = resume_with_turns(serde_json::json!([{"id":"turn","status":"completed"}]));
         // A read response is not bound to the resume execution lease. Neither it
         // nor a failed interrupt is authority to infer terminal turn state.
@@ -1524,12 +1545,13 @@ mod tests {
         owner.inner.epoch.fetch_add(1, Ordering::AcqRel);
         assert!(observe_resume(&owner, terminal).await.is_err());
         assert_eq!(owner.inner.turns.lock().unwrap().active.len(), 1);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_bound_read_and_page_require_exact_terminal_evidence() {
+    async fn recovery_bound_read_and_page_require_exact_terminal_evidence() -> anyhow::Result<()> {
         for method in ["thread/read", "thread/turns/list"] {
-            let (_root, owner, _commands) = retained_turn_fixture().await;
+            let (_root, owner, _commands) = retained_turn_fixture().await?;
             for turns in [
                 serde_json::json!([]),
                 serde_json::json!([{"id":"other","status":"completed"}]),
@@ -1637,11 +1659,12 @@ mod tests {
             );
             owner.drain().await.unwrap();
         }
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_resume_epoch_change_during_admit_preserves_turn() {
-        let (_root, mut owner, _commands) = retained_turn_fixture().await;
+    async fn recovery_resume_epoch_change_during_admit_preserves_turn() -> anyhow::Result<()> {
+        let (_root, mut owner, _commands) = retained_turn_fixture().await?;
         // Replace only the test owner's command sender so the admission receipt
         // can be held while a newer attachment invalidates this response.
         let (send, mut receive) = mpsc::unbounded_channel();
@@ -1693,11 +1716,12 @@ mod tests {
             .lock()
             .unwrap()
             .completed("thread".into(), "turn".into());
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_generic_interrupt_refusal_does_not_release_drain() {
-        let (_root, owner, mut commands) = retained_turn_fixture().await;
+    async fn recovery_generic_interrupt_refusal_does_not_release_drain() -> anyhow::Result<()> {
+        let (_root, owner, mut commands) = retained_turn_fixture().await?;
         let draining_owner = owner.clone();
         let mut drain = tokio::spawn(async move { draining_owner.drain().await });
         let ClientCommand::Request {
@@ -1746,11 +1770,12 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
+        Ok(())
     }
 
     #[tokio::test]
-    async fn recovery_terminal_turn_does_not_acknowledge_pending_callback() {
-        let (root, handle, mut commands) = fixture();
+    async fn recovery_terminal_turn_does_not_acknowledge_pending_callback() -> anyhow::Result<()> {
+        let (root, handle, mut commands) = fixture()?;
         let owner = SovereignCallbackSupervisor::start_inner(
             handle.clone(),
             root.path().to_owned(),
@@ -1758,7 +1783,7 @@ mod tests {
             false,
         )
         .unwrap();
-        admit(&owner).await;
+        admit(&owner).await?;
         let allow_ack = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let gate = Arc::clone(&allow_ack);
         let server = tokio::spawn(async move {
@@ -1812,7 +1837,7 @@ mod tests {
                 .first()
                 .is_some_and(|call| call.reaped && call.state == CallbackState::AckPending)
         })
-        .await;
+        .await?;
         owner.disconnected();
         owner.reconnect("fixture", handle.clone()).await.unwrap();
         let attachment = slot();
@@ -1863,6 +1888,7 @@ mod tests {
             "explicit terminal evidence did not clear the retained turn"
         );
         result.unwrap().unwrap().unwrap();
+        Ok(())
     }
 
     #[tokio::test]
@@ -1906,7 +1932,7 @@ mod tests {
             )
             .await?;
         assert!(retained.feed_request(&actual.request));
-        until(|| lost.load(Ordering::SeqCst)).await;
+        until(|| lost.load(Ordering::SeqCst)).await?;
         retained.disconnected();
         // Consume the genuine notification without delivering it to the owner:
         // this is precisely the transport-loss fault under test.
@@ -1919,7 +1945,7 @@ mod tests {
                 .inner
                 .turns
                 .lock()
-                .unwrap()
+                .map_err(|_| anyhow::anyhow!("fixture turn lock poisoned"))?
                 .active
                 .get(&actual.identity.thread_id),
             Some(&actual.identity.turn_id)
@@ -1929,7 +1955,7 @@ mod tests {
             .await?;
         let attachment = slot();
         install(&attachment, retained.clone())?;
-        let current = super::owner(&attachment).unwrap();
+        let current = super::owner(&attachment).context("missing reattached owner")?;
         let params = serde_json::json!({"threadId":actual.identity.thread_id});
         let lease = current.begin_execution("thread/resume", Some(&params));
         let response = actual
@@ -1952,7 +1978,7 @@ mod tests {
             assert!(
                 value["thread"]["turns"]
                     .as_array()
-                    .unwrap()
+                    .context("actual resume omitted the turns array")?
                     .iter()
                     .any(|turn| turn["id"] == actual.identity.turn_id
                         && matches!(
@@ -1972,7 +1998,7 @@ mod tests {
                     .inner
                     .turns
                     .lock()
-                    .unwrap()
+                    .map_err(|_| anyhow::anyhow!("fixture turn lock poisoned"))?
                     .active
                     .get(&actual.identity.thread_id),
                 Some(&actual.identity.turn_id),
@@ -2000,7 +2026,7 @@ mod tests {
             assert!(
                 value["data"]
                     .as_array()
-                    .unwrap()
+                    .context("actual page omitted the data array")?
                     .iter()
                     .any(|turn| turn["id"] == actual.identity.turn_id
                         && matches!(
@@ -2020,15 +2046,20 @@ mod tests {
                 .first()
                 .is_some_and(|call| call.state == CallbackState::Acknowledged)
         })
-        .await;
+        .await?;
         assert_eq!(current.status().calls[0].execution_count, 1);
         assert!(current.status().calls[0].reaped);
         let result = tokio::time::timeout(Duration::from_secs(3), current.drain()).await;
         // Preserve the observed result, then finish fixture teardown even on RED.
-        current.inner.turns.lock().unwrap().completed(
-            actual.identity.thread_id.clone(),
-            actual.identity.turn_id.clone(),
-        );
+        current
+            .inner
+            .turns
+            .lock()
+            .map_err(|_| anyhow::anyhow!("fixture turn lock poisoned"))?
+            .completed(
+                actual.identity.thread_id.clone(),
+                actual.identity.turn_id.clone(),
+            );
         current.drain().await?;
         drop(current);
         drop(attachment);
@@ -2036,11 +2067,7 @@ mod tests {
         drop(proxy);
         tokio::time::timeout(Duration::from_secs(3), proxy_task).await??;
         actual.shutdown().await?;
-        assert!(
-            result.is_ok(),
-            "verified same-generation resume failed to reconcile a missed terminal notification; drain remained HOLD"
-        );
-        result.unwrap()?;
+        result.context("verified same-generation resume left the drain on HOLD")??;
         Ok(())
     }
 }

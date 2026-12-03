@@ -382,8 +382,8 @@ impl SovereignCallbackClient {
         };
         let (cancel, cancel_rx) = watch::channel(false);
         let (observation_tx, observation) = watch::channel(Observation::default());
-        self.calls.push(Call {
-            identity: identity.clone(),
+        let call = self.calls.push_mut(Call {
+            identity,
             cancel,
             observation,
             worker: None,
@@ -396,7 +396,6 @@ impl SovereignCallbackClient {
         });
         if !self.connected {
             if self.journal.is_none() {
-                let call = self.calls.last_mut().expect("identity retained");
                 call.outbox = Some(cleanup_response(
                     false,
                     "read_head disconnected before execution",
@@ -404,16 +403,15 @@ impl SovereignCallbackClient {
             }
             return Err(SovereignCallbackError::Disconnected);
         }
-        let status = read_status(&self.handle, identity.clone()).await;
+        let status = read_status(&self.handle, call.identity.clone()).await;
         // Admission and no-execution receipts both require the live original
         // server and a successful one-time claim. A dead generation stays on HOLD.
         if matches!(
             status,
             Some(DynamicToolCleanupStatus::Running | DynamicToolCleanupStatus::Cancelling)
         ) && let Some(journal) = &self.journal
-            && journal.claim(&identity).await.is_err()
+            && journal.claim(&call.identity).await.is_err()
         {
-            let call = self.calls.last_mut().expect("identity retained");
             call.hold_reason = Some(CallbackHoldReason::CleanupUnconfirmed);
             return Err(SovereignCallbackError::JournalHold);
         }
@@ -421,7 +419,6 @@ impl SovereignCallbackClient {
             .execution_guard
             .as_ref()
             .is_none_or(|guard| guard.lock().is_ok_and(|permitted| *permitted));
-        let call = self.calls.last_mut().expect("identity retained before I/O");
         match status {
             Some(DynamicToolCleanupStatus::Acknowledged) => {
                 call.state = CallbackState::Acknowledged;
@@ -484,12 +481,10 @@ impl SovereignCallbackClient {
             )
             .await
         });
-        if let Some(call) = self.calls.last_mut() {
-            call.worker = Some(worker);
-            call.execution_count = 1;
-            call.state = CallbackState::Running;
-            call.hold_reason = None;
-        }
+        call.worker = Some(worker);
+        call.execution_count = 1;
+        call.state = CallbackState::Running;
+        call.hold_reason = None;
         Ok(true)
     }
 
@@ -542,8 +537,7 @@ impl SovereignCallbackClient {
     /// multiply the RPC deadline by the retention limit. Pending calls rotate.
     pub async fn poll(&mut self) -> Vec<CallbackProgress> {
         for call in &mut self.calls {
-            if call.worker.as_ref().is_some_and(JoinHandle::is_finished) {
-                let worker = call.worker.take().expect("finished worker exists");
+            if let Some(worker) = call.worker.take_if(|worker| worker.is_finished()) {
                 match worker.await {
                     Ok(Some(mut response)) => {
                         if call.cancellation_requested {
@@ -606,12 +600,11 @@ impl SovereignCallbackClient {
                     call.hold_reason = None;
                 }
                 Some(_) => {
-                    let response = call.outbox.as_ref().expect("outbox checked").clone();
                     let request = ClientRequest::DynamicToolCleanupAck {
                         request_id: next_request_id(),
                         params: DynamicToolCleanupAckParams {
                             identity: call.identity.clone(),
-                            response,
+                            response: response.clone(),
                         },
                     };
                     match tokio::time::timeout(
@@ -955,8 +948,8 @@ mod tests {
     use pretty_assertions::assert_eq;
     use tokio::sync::mpsc;
 
-    async fn repository() -> tempfile::TempDir {
-        let root = tempfile::tempdir().expect("fixture root");
+    async fn repository() -> io::Result<tempfile::TempDir> {
+        let root = tempfile::tempdir()?;
         for arguments in [
             vec!["init", "--quiet"],
             vec![
@@ -984,11 +977,14 @@ mod tests {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
-                .await
-                .expect("fixture git invocation");
-            assert!(result.success());
+                .await?;
+            if !result.success() {
+                return Err(io::Error::other(format!(
+                    "fixture git exited with {result}"
+                )));
+            }
         }
-        root
+        Ok(root)
     }
 
     fn handle() -> (AppServerRequestHandle, mpsc::Receiver<ClientCommand>) {
@@ -999,14 +995,16 @@ mod tests {
         )
     }
 
-    fn owner(handle: AppServerRequestHandle, root: &tempfile::TempDir) -> SovereignCallbackClient {
+    fn owner(
+        handle: AppServerRequestHandle,
+        root: &tempfile::TempDir,
+    ) -> io::Result<SovereignCallbackClient> {
         SovereignCallbackClient::new(
             handle,
             "server-generation".into(),
             root.path().to_path_buf(),
             ["thread".into()],
         )
-        .expect("admitted owner")
     }
 
     fn callback() -> ServerRequest {
@@ -1025,10 +1023,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn real_read_head_returns_only_commit_identity_after_child_reaped() {
-        let root = repository().await;
+    async fn real_read_head_returns_only_commit_identity_after_child_reaped() -> io::Result<()> {
+        let root = repository().await?;
         let (handle, _commands) = handle();
-        let owner = owner(handle, &root);
+        let owner = owner(handle, &root)?;
         let (_cancel_tx, cancel_rx) = watch::channel(false);
         let (observation_tx, observation_rx) = watch::channel(Observation::default());
         let response = execute_read_head(
@@ -1062,11 +1060,13 @@ mod tests {
             ))
             .exists()
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn cancellation_kills_and_reaps_actual_blocked_git_before_confirming_cleanup() {
-        let root = repository().await;
+    async fn cancellation_kills_and_reaps_actual_blocked_git_before_confirming_cleanup()
+    -> io::Result<()> {
+        let root = repository().await?;
         // A fixture FIFO makes the fixed git command block in a real read. No
         // arbitrary executable or alternate production command is admitted.
         std::fs::remove_file(root.path().join(".git/HEAD")).expect("replace fixture HEAD");
@@ -1080,7 +1080,7 @@ mod tests {
                 .success()
         );
         let (handle, _commands) = handle();
-        let owner = owner(handle, &root);
+        let owner = owner(handle, &root)?;
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let (observation_tx, mut observation_rx) = watch::channel(Observation::default());
         let worker = tokio::spawn(execute_read_head(
@@ -1112,13 +1112,15 @@ mod tests {
         assert!(!response.success && response.cleanup_complete);
         assert!(observation_rx.borrow().reaped);
         assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
+        Ok(())
     }
 
     #[tokio::test]
-    async fn admission_rejects_foreign_threads_arguments_and_missing_capability_without_io() {
-        let root = repository().await;
+    async fn admission_rejects_foreign_threads_arguments_and_missing_capability_without_io()
+    -> io::Result<()> {
+        let root = repository().await?;
         let (handle, mut commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         for variant in ["thread", "arguments", "capability", "operation"] {
             let mut request = callback();
             let ServerRequest::DynamicToolCall { params, .. } = &mut request else {
@@ -1138,13 +1140,15 @@ mod tests {
             owner.dispatch("other-generation", &callback()).await,
             Err(SovereignCallbackError::WrongGeneration)
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn unconfirmed_server_state_consumes_identity_without_execution_or_secret_diagnostics() {
-        let root = repository().await;
+    async fn unconfirmed_server_state_consumes_identity_without_execution_or_secret_diagnostics()
+    -> io::Result<()> {
+        let root = repository().await?;
         let (handle, mut commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         let responder = tokio::spawn(async move {
             let Some(ClientCommand::Request { response_tx, .. }) = commands.recv().await else {
                 panic!("status read");
@@ -1166,13 +1170,14 @@ mod tests {
         assert_eq!(snapshots[0].execution_count, 0);
         assert_eq!(snapshots[0].state, CallbackState::Hold);
         assert!(!format!("{snapshots:?}").contains("fixture-private-capability"));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn disconnect_retains_owner_and_reconnect_cannot_retarget_generation() {
-        let root = repository().await;
+    async fn disconnect_retains_owner_and_reconnect_cannot_retarget_generation() -> io::Result<()> {
+        let root = repository().await?;
         let (handle, mut commands) = handle();
-        let mut owner = owner(handle.clone(), &root);
+        let mut owner = owner(handle.clone(), &root)?;
         let gate = std::sync::Arc::new(tokio::sync::Notify::new());
         owner.set_test_completion_gate(gate.clone());
         let responder = tokio::spawn(async move {
@@ -1214,13 +1219,14 @@ mod tests {
                 .cleanup_complete,
             true
         );
+        Ok(())
     }
 
     #[tokio::test]
-    async fn failed_admission_recovers_cleanup_only_without_later_execution() {
-        let root = repository().await;
+    async fn failed_admission_recovers_cleanup_only_without_later_execution() -> io::Result<()> {
+        let root = repository().await?;
         let (handle, mut commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         let responder = tokio::spawn(async move {
             let Some(ClientCommand::Request { response_tx, .. }) = commands.recv().await else {
                 panic!("initial status read");
@@ -1259,6 +1265,7 @@ mod tests {
             Err(SovereignCallbackError::Replay)
         );
         responder.await.expect("cleanup-only recovery");
+        Ok(())
     }
 
     fn callback_number(index: i64) -> ServerRequest {
@@ -1298,10 +1305,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancellation_before_dispatch_acknowledges_without_starting_operation() {
-        let root = repository().await;
+    async fn cancellation_before_dispatch_acknowledges_without_starting_operation() -> io::Result<()>
+    {
+        let root = repository().await?;
         let (handle, mut commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         let responder = tokio::spawn(async move {
             for _ in 0..2 {
                 let Some(ClientCommand::Request {
@@ -1341,13 +1349,15 @@ mod tests {
         assert_eq!(progress[0].execution_count, 0);
         assert_eq!(progress[0].process_id, None);
         responder.await.expect("cleanup acknowledged");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn acknowledged_callback_settles_and_detached_callback_stays_hold_without_execution() {
-        let root = repository().await;
+    async fn acknowledged_callback_settles_and_detached_callback_stays_hold_without_execution()
+    -> io::Result<()> {
+        let root = repository().await?;
         let (handle, mut commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         let responder = tokio::spawn(async move {
             for status in ["acknowledged", "ownerDetached"] {
                 let Some(ClientCommand::Request { response_tx, .. }) = commands.recv().await else {
@@ -1378,13 +1388,15 @@ mod tests {
         );
         assert!(owner.calls.iter().all(|call| call.outbox.is_none()));
         responder.await.expect("statuses delivered");
+        Ok(())
     }
 
     #[tokio::test]
-    async fn sixty_five_sequential_calls_retain_replay_guards_without_exhausting_active_capacity() {
-        let root = repository().await;
+    async fn sixty_five_sequential_calls_retain_replay_guards_without_exhausting_active_capacity()
+    -> io::Result<()> {
+        let root = repository().await?;
         let (handle, commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         let responder = serve_running_cleanups(commands);
         for index in 0..65 {
             assert!(
@@ -1423,13 +1435,15 @@ mod tests {
         );
         drop(owner);
         assert_eq!(responder.await.expect("cleanup transport closed"), 65);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn sixty_fifth_active_call_retains_no_execution_cleanup_until_acknowledged() {
-        let root = repository().await;
+    async fn sixty_fifth_active_call_retains_no_execution_cleanup_until_acknowledged()
+    -> io::Result<()> {
+        let root = repository().await?;
         let (handle, commands) = handle();
-        let mut owner = owner(handle, &root);
+        let mut owner = owner(handle, &root)?;
         let responder = serve_running_cleanups(commands);
         let gate = SpawnGate {
             entered: Arc::new(tokio::sync::Notify::new()),
@@ -1484,13 +1498,15 @@ mod tests {
         .expect("retained workers cooperatively stopped before spawning");
         drop(owner);
         assert_eq!(responder.await.expect("cleanup transport closed"), 1);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn pinned_directories_survive_root_and_git_symlink_substitution_before_spawn() {
+    async fn pinned_directories_survive_root_and_git_symlink_substitution_before_spawn()
+    -> io::Result<()> {
         use std::os::unix::fs::symlink;
-        let root = repository().await;
-        let replacement = repository().await;
+        let root = repository().await?;
+        let replacement = repository().await?;
         let moved = tempfile::tempdir().expect("fixture rename destination");
         let head_reference =
             std::fs::read_to_string(root.path().join(".git/HEAD")).expect("fixture HEAD");
@@ -1509,7 +1525,7 @@ mod tests {
         )
         .expect("distinct replacement HEAD");
         let (handle, _commands) = handle();
-        let owner = owner(handle, &root);
+        let owner = owner(handle, &root)?;
         let (_cancel_tx, cancel_rx) = watch::channel(false);
         let (observation_tx, observation_rx) = watch::channel(Observation::default());
         let gate = SpawnGate {
@@ -1554,5 +1570,6 @@ mod tests {
         std::fs::remove_file(root.path().join(".git")).expect("remove fixture git symlink");
         std::fs::rename(root.path().join(".git.saved"), root.path().join(".git"))
             .expect("restore fixture git directory");
+        Ok(())
     }
 }
