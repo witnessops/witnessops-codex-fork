@@ -1,6 +1,8 @@
 //! Offline regressions for warm and cold policy continuity on a host-created thread.
 //! This does not execute a model turn or certify tool dispatch enforcement.
 
+#![cfg(target_os = "linux")]
+
 use super::ConnectionSessionState;
 use super::MessageProcessor;
 use super::message_processor_tracing_tests::build_test_processor_with_state_db_code_mode_and_owner_mode;

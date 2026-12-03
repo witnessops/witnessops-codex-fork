@@ -1,5 +1,6 @@
 load("//:defs.bzl", "codex_rust_crate")
 load("//bazel/rules:runtime_package.bzl", "release_binary")
+load("//bazel/rules/testing:sovereign_fixtures.bzl", "SERVER_FIXTURES")
 
 codex_rust_crate(
     name = "app-server",
@@ -23,6 +24,7 @@ codex_rust_crate(
         "app-server-unit-tests": 8,
     },
     test_tags = ["no-sandbox"],
+    unit_test_env = {"CODEX_BAZEL_ISOLATED_LINUX_FILTERS": ",".join(SERVER_FIXTURES)},
     test_threads = select({
         "@platforms//os:macos": 1,
         "//conditions:default": 0,
@@ -31,4 +33,12 @@ codex_rust_crate(
 
 release_binary(
     binary = ":codex-app-server",
+)
+
+# The isolated Linux test owns the filtered suites and resolves the real binary.
+filegroup(
+    name = "sovereign-fixture-test-binary",
+    testonly = True,
+    srcs = [":app-server-unit-tests-bin"],
+    visibility = ["//codex-rs/app-server-client:__pkg__"],
 )

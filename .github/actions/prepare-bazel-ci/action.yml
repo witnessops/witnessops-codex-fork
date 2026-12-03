@@ -24,6 +24,15 @@ runs:
     - id: setup_ci
       uses: ./.github/actions/setup-ci
 
+    - name: Ensure rootless Podman is available for isolated Linux tests
+      if: runner.os == 'Linux' && contains(inputs.target, 'linux')
+      shell: bash
+      run: |
+        if ! command -v podman >/dev/null; then
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends podman uidmap
+        fi
+
     - name: Authenticate the Bazel cache
       id: gcs
       if: >-

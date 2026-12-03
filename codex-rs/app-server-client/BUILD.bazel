@@ -1,6 +1,40 @@
+load("@rules_python//python:defs.bzl", "py_test")
 load("//:defs.bzl", "codex_rust_crate")
+load("//bazel/rules/testing:sovereign_fixtures.bzl", "CLIENT_FIXTURES", "SERVER_FIXTURES")
 
 codex_rust_crate(
     name = "app-server-client",
     crate_name = "codex_app_server_client",
+    unit_test_env = {"CODEX_BAZEL_ISOLATED_LINUX_FILTERS": ",".join(CLIENT_FIXTURES)},
+)
+
+_FIXTURE_BINARIES = {
+    "app-server-tests": "//codex-rs/app-server:sovereign-fixture-test-binary",
+    "app-server-client-tests": ":app-server-client-unit-tests-bin",
+    "codex-app-server": "//codex-rs/app-server:codex-app-server",
+    "codex-code-mode-host": "//codex-rs/code-mode-host:codex-code-mode-host",
+    "codex-linux-sandbox": "//codex-rs/linux-sandbox:codex-linux-sandbox",
+    "codex": "//codex-rs/cli:codex",
+    "bwrap": "//codex-rs/bwrap:bwrap",
+}
+
+py_test(
+    name = "sovereign-linux-fixtures",
+    timeout = "long",
+    srcs = ["tests/sovereign_linux_fixtures.py"],
+    args = [
+        "--%s=$(rlocationpath %s)" % (name, label)
+        for name, label in _FIXTURE_BINARIES.items()
+    ] + [
+        "--server-filter=" + test_filter
+        for test_filter in SERVER_FIXTURES
+    ] + [
+        "--client-filter=" + test_filter
+        for test_filter in CLIENT_FIXTURES
+    ],
+    data = _FIXTURE_BINARIES.values(),
+    main = "tests/sovereign_linux_fixtures.py",
+    tags = ["no-sandbox"],
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
 )
