@@ -202,7 +202,7 @@ async fn routes_captured_originals_and_updates_descriptions(
             r#"{"routes":[["release","_audit"]],"descriptions":[{"channel":"release","description":"Release policy"}]}"#
         }
         RoutingCase::UnroutedDescription => {
-            r#"{"routes":[["_audit"]],"descriptions":[{"channel":"_audit","description":""},{"channel":"release","description":"Unrelated edit"}]}"#
+            r#"{"routes":[["_audit"]],"descriptions":[{"channel":"_audit","description":""},{"channel":"release","description":"Unrelated edit"},{"channel":"unrelated","description":"Unrelated creation"}]}"#
         }
         RoutingCase::DuplicateDescription => {
             r#"{"routes":[["release"]],"descriptions":[{"channel":"release","description":"first"},{"channel":"release","description":"second"}]}"#
@@ -326,7 +326,10 @@ async fn routes_captured_originals_and_updates_descriptions(
     );
     if !matches!(
         case,
-        RoutingCase::Success | RoutingCase::WindowPressure | RoutingCase::DuplicateDestination
+        RoutingCase::Success
+            | RoutingCase::WindowPressure
+            | RoutingCase::DuplicateDestination
+            | RoutingCase::UnroutedDescription
     ) {
         let error = routed.expect_err("routing should fail");
         if matches!(case, RoutingCase::InvalidResponse) {
@@ -336,7 +339,6 @@ async fn routes_captured_originals_and_updates_descriptions(
         } else if matches!(
             case,
             RoutingCase::MissingNewDescription
-                | RoutingCase::UnroutedDescription
                 | RoutingCase::DuplicateDescription
                 | RoutingCase::EmptyRoute
                 | RoutingCase::RetryExhausted
@@ -412,17 +414,31 @@ async fn routes_captured_originals_and_updates_descriptions(
             },
         )
         .await?;
-    assert_eq!(
-        channels
-            .channels
-            .results
-            .into_iter()
-            .map(|channel| (
+    let actual_channels = channels
+        .channels
+        .results
+        .into_iter()
+        .map(|channel| {
+            (
                 channel.channel_name,
                 channel.description,
-                channel.message_count
-            ))
-            .collect::<Vec<_>>(),
+                channel.message_count,
+            )
+        })
+        .collect::<Vec<_>>();
+    if matches!(case, RoutingCase::UnroutedDescription) {
+        assert_eq!(
+            actual_channels,
+            vec![
+                ("release".into(), Some("Release procedure".into()), 0),
+                ("_audit".into(), Some("".into()), 1)
+            ]
+        );
+        test.codex.shutdown_and_wait().await?;
+        return Ok(());
+    }
+    assert_eq!(
+        actual_channels,
         vec![
             ("release".into(), Some("Release policy".into()), 1),
             ("_audit".into(), Some("".into()), 1)
