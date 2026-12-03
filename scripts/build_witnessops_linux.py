@@ -96,6 +96,7 @@ def build(args):
         os.environ,
         STABLE_GIT_COMMIT=head,
         CODEX_BUILD_COMMIT=head,
+        CODEX_REPO_ROOT=str(ROOT),
         CARGO_TARGET_DIR=str(target_dir),
         CODEX_BWRAP_SHA256=digest(bwrap),
     )
@@ -160,6 +161,7 @@ def build(args):
             base,
         ],
         check=True,
+        env=env,
     )
     assemble(base, binaries["codex-voice-host"], TARGET, head, package, runtime=runtime)
     sources = {
