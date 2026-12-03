@@ -274,6 +274,14 @@ if [[ "${RUNNER_OS:-}" == "Windows" && $windows_cross_compile -eq 1 ]]; then
     --jobs=8
     --test_env=RUST_TEST_THREADS=1
   )
+  if [[ "${bazel_args[0]}" == "test" ]]; then
+    # Omit line tables from GNU-LLVM test artifacts. Native MSVC build tools
+    # still emit the PDBs declared by rules_rust.
+    post_config_bazel_args+=(
+      --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=0
+      --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=debuginfo
+    )
+  fi
 fi
 
 if [[ -n "${BAZEL_REPO_CONTENTS_CACHE:-}" ]]; then
