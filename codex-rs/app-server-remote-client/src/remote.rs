@@ -203,7 +203,7 @@ enum SocketPeerPolicy {
 
 impl RemoteAppServerClient {
     pub async fn connect(args: RemoteAppServerConnectArgs) -> IoResult<Self> {
-        Self::connect_observed(args, None).await
+        Self::connect_observed(args, /*observer*/ None).await
     }
 
     pub async fn connect_observed(

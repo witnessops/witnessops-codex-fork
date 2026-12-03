@@ -175,7 +175,8 @@ jobs:
       contents: read
     name: Argument comment lint - ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.timeout_minutes }}
+    # The fork builds the lint driver and its toolchain dependencies on standard runners.
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && 90 || matrix.timeout_minutes }}
     needs: changed
     strategy:
       fail-fast: false
