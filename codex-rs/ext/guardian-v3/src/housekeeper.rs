@@ -207,7 +207,6 @@ impl Housekeeper {
             let sources = &pending[..source_count];
             let destinations: BTreeSet<_> = output.routes.iter().flatten().collect();
             let mut descriptions = BTreeMap::new();
-            let mut saw_duplicate = false;
             for update in output.descriptions {
                 if !destinations.contains(&update.channel) {
                     tracing::warn!(
@@ -220,11 +219,13 @@ impl Housekeeper {
                     .insert(update.channel, update.description)
                     .is_some()
                 {
-                    saw_duplicate = true;
+                    tracing::warn!(
+                        violation = "duplicate_description",
+                        "Keeping the last Guardian channel description"
+                    );
                 }
             }
-            let valid = !saw_duplicate
-                && output.routes.len() == sources.len()
+            let valid = output.routes.len() == sources.len()
                 && output.routes.iter().all(|route| {
                     !route.is_empty()
                         && route.iter().all(|name| {
