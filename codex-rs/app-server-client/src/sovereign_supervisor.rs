@@ -179,6 +179,7 @@ enum Command {
 }
 
 impl SovereignCallbackSupervisor {
+    #[cfg(test)]
     pub(crate) fn start(
         handle: AppServerRequestHandle,
         root: PathBuf,
@@ -188,11 +189,37 @@ impl SovereignCallbackSupervisor {
         Self::start_inner(handle, root, endpoint, true)
     }
 
+    #[cfg(test)]
     fn start_inner(
         handle: AppServerRequestHandle,
         root: PathBuf,
         endpoint: String,
         native_root_bound: bool,
+    ) -> io::Result<Self> {
+        Self::start_with_optional_journal(handle, root, endpoint, native_root_bound, None)
+    }
+
+    pub(crate) async fn start_durable(
+        handle: AppServerRequestHandle,
+        root: PathBuf,
+        endpoint: String,
+        codex_home: &std::path::Path,
+    ) -> io::Result<Self> {
+        validate_native_root(&root)?;
+        let journal =
+            codex_app_server::sovereign_callback_journal::CallbackJournal::open_for_owner(
+                codex_home,
+            )
+            .await?;
+        Self::start_with_optional_journal(handle, root, endpoint, true, Some(journal))
+    }
+
+    fn start_with_optional_journal(
+        handle: AppServerRequestHandle,
+        root: PathBuf,
+        endpoint: String,
+        native_root_bound: bool,
+        journal: Option<codex_app_server::sovereign_callback_journal::CallbackJournal>,
     ) -> io::Result<Self> {
         let generation = format!(
             "native-owner-{}-{}",
@@ -201,6 +228,9 @@ impl SovereignCallbackSupervisor {
         );
         let mut adapter =
             SovereignCallbackClient::new_unassigned(handle, generation.clone(), root)?;
+        if let Some(journal) = journal {
+            adapter = adapter.with_recovery_journal(journal);
+        }
         let execution_guard = Arc::new(Mutex::new(true));
         adapter.set_execution_guard(Arc::clone(&execution_guard));
         let (commands, receive) = mpsc::unbounded_channel();
@@ -712,7 +742,7 @@ async fn run(
                             else { owner.decline_execution(&generation, &request).await };
                         // A duplicate can never rerun work; the original retained
                         // outcome remains authoritative. Transport errors retain outbox.
-                        if matches!(result, Err(SovereignCallbackError::NotAdmitted | SovereignCallbackError::MissingCapability | SovereignCallbackError::Capacity | SovereignCallbackError::WrongGeneration)) { explicit_hold = true; }
+                        if matches!(result, Err(SovereignCallbackError::JournalHold | SovereignCallbackError::NotAdmitted | SovereignCallbackError::MissingCapability | SovereignCallbackError::Capacity | SovereignCallbackError::WrongGeneration)) { explicit_hold = true; }
                     }
                     Some(Command::Notification(notification)) => { let _ = owner.observe_notification(&generation, &notification); }
                     Some(Command::Disconnected(connection_epoch)) => {

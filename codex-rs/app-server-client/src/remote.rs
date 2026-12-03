@@ -92,11 +92,13 @@ impl RemoteAppServerClient {
                 "remote server has not admitted Sovereign read_head mode",
             ));
         }
-        let owner = SovereignCallbackSupervisor::start(
+        let owner = SovereignCallbackSupervisor::start_durable(
             AppServerRequestHandle::Remote(self.request_handle()),
             root,
             self.inner.endpoint_identity().to_owned(),
-        )?;
+            codex_core::config::find_codex_home()?.as_path(),
+        )
+        .await?;
         sovereign_supervisor::install(&self.sovereign, owner.clone())?;
         self.inner
             .retain_pending_events(|event| !owner.feed_event(event));

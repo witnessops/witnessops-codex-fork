@@ -1330,48 +1330,18 @@ impl MessageProcessor {
                 {
                     return Err(invalid_params("explicit verified cleanup is required"));
                 }
-                let original = self
+                let already_acknowledged = self
                     .outgoing
-                    .dynamic_tool_recovery
-                    .pending_original(&params.identity)
+                    .deliver_cleanup(&params.identity, params.response)
                     .await
                     .map_err(|_| {
                         invalid_params(
                             "original callback instance unavailable or unknown; recovery required",
                         )
                     })?;
-                let already_acknowledged = if let Some(thread) = original {
-                    // This pinned original core instance can be waiting on the per-turn queue.
-                    // Delivery must bypass that queue and retain the owned teardown until cleanup.
-                    thread
-                        .respond_to_dynamic_tool_call(
-                            &params.identity.turn_id,
-                            &params.identity.call_id,
-                            codex_protocol::dynamic_tools::DynamicToolResponse {
-                                content_items: params
-                                    .response
-                                    .content_items
-                                    .into_iter()
-                                    .map(Into::into)
-                                    .collect(),
-                                success: params.response.success,
-                            },
-                            true,
-                        )
-                        .await;
-                    let already = self
-                        .outgoing
-                        .dynamic_tool_recovery
-                        .acknowledge(&params.identity)
-                        .await
-                        .map_err(|_| invalid_params("unknown callback cleanup identity"))?;
-                    self.outgoing
-                        .settle_recovered_dynamic_callback(&params.identity, result)
-                        .await;
-                    already
-                } else {
-                    true
-                };
+                self.outgoing
+                    .settle_recovered_dynamic_callback(&params.identity, result)
+                    .await;
                 Ok(Some(
                     codex_app_server_protocol::DynamicToolCleanupAckResponse {
                         already_acknowledged,

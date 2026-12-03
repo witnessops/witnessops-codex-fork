@@ -87,6 +87,7 @@ pub enum SovereignCallbackError {
     Disconnected,
     Capacity,
     ServerStateUnconfirmed,
+    JournalHold,
 }
 
 impl fmt::Display for SovereignCallbackError {
@@ -94,6 +95,7 @@ impl fmt::Display for SovereignCallbackError {
         formatter.write_str(match self {
             Self::NotAdmitted => "callback is outside the admitted read_head scope",
             Self::MissingCapability => "callback has no valid cleanup capability",
+            Self::JournalHold => "durable callback recovery is on HOLD",
             Self::Replay => "callback identity was already consumed",
             Self::WrongGeneration => "callback belongs to a different server generation",
             Self::Disconnected => "callback owner is disconnected",
@@ -130,6 +132,7 @@ struct Call {
     observation: watch::Receiver<Observation>,
     worker: Option<JoinHandle<Option<DynamicToolCallResponse>>>,
     outbox: Option<DynamicToolCallResponse>,
+    receipt_committed: bool,
     state: CallbackState,
     hold_reason: Option<CallbackHoldReason>,
     cancellation_requested: bool,
@@ -176,6 +179,7 @@ impl Call {
 /// lifetime. `Drop` requests cooperative cancellation, but is never cleanup proof;
 /// callers should keep polling the retained owner until its state is settled.
 pub struct SovereignCallbackClient {
+    journal: Option<codex_app_server::sovereign_callback_journal::CallbackJournal>,
     handle: AppServerRequestHandle,
     generation: String,
     root: AdmittedRoot,
@@ -191,6 +195,14 @@ pub struct SovereignCallbackClient {
 }
 
 impl SovereignCallbackClient {
+    pub fn with_recovery_journal(
+        mut self,
+        journal: codex_app_server::sovereign_callback_journal::CallbackJournal,
+    ) -> Self {
+        self.journal = Some(journal);
+        self
+    }
+
     pub(crate) fn set_execution_guard(&mut self, guard: Arc<std::sync::Mutex<bool>>) {
         self.execution_guard = Some(guard);
     }
@@ -276,6 +288,7 @@ impl SovereignCallbackClient {
         }
         let root = pin_repository(root)?;
         Ok(Self {
+            journal: None,
             handle,
             generation: server_generation,
             root,
@@ -375,20 +388,35 @@ impl SovereignCallbackClient {
             observation,
             worker: None,
             outbox: None,
+            receipt_committed: false,
             state: CallbackState::Hold,
             hold_reason: Some(CallbackHoldReason::ServerIdentityUnconfirmed),
             cancellation_requested: false,
             execution_count: 0,
         });
         if !self.connected {
-            let call = self.calls.last_mut().expect("identity retained");
-            call.outbox = Some(cleanup_response(
-                false,
-                "read_head disconnected before execution",
-            ));
+            if self.journal.is_none() {
+                let call = self.calls.last_mut().expect("identity retained");
+                call.outbox = Some(cleanup_response(
+                    false,
+                    "read_head disconnected before execution",
+                ));
+            }
             return Err(SovereignCallbackError::Disconnected);
         }
-        let status = read_status(&self.handle, identity).await;
+        let status = read_status(&self.handle, identity.clone()).await;
+        // Admission and no-execution receipts both require the live original
+        // server and a successful one-time claim. A dead generation stays on HOLD.
+        if matches!(
+            status,
+            Some(DynamicToolCleanupStatus::Running | DynamicToolCleanupStatus::Cancelling)
+        ) && let Some(journal) = &self.journal
+            && journal.claim(&identity).await.is_err()
+        {
+            let call = self.calls.last_mut().expect("identity retained");
+            call.hold_reason = Some(CallbackHoldReason::CleanupUnconfirmed);
+            return Err(SovereignCallbackError::JournalHold);
+        }
         let execution_permitted = self
             .execution_guard
             .as_ref()
@@ -416,10 +444,12 @@ impl SovereignCallbackClient {
             None => {
                 // Consume identity once, then permit only identity-checked cleanup
                 // delivery. An uncertain admission can never start work later.
-                call.outbox = Some(cleanup_response(
-                    false,
-                    "read_head admission remained unconfirmed; no operation was started",
-                ));
+                if self.journal.is_none() {
+                    call.outbox = Some(cleanup_response(
+                        false,
+                        "read_head admission remained unconfirmed; no operation was started",
+                    ));
+                }
                 return Err(SovereignCallbackError::ServerStateUnconfirmed);
             }
             Some(DynamicToolCleanupStatus::Running)
@@ -508,7 +538,7 @@ impl SovereignCallbackClient {
 
     /// Polling never runs an operation again. Only a finished, reaped worker can
     /// produce an outbox entry; transport errors retain that immutable response.
-    /// At most one call performs status/ack I/O per poll, so a stalled peer cannot
+    /// At most one call performs storage or status/ack I/O per poll, so a stalled peer cannot
     /// multiply the RPC deadline by the retention limit. Pending calls rotate.
     pub async fn poll(&mut self) -> Vec<CallbackProgress> {
         for call in &mut self.calls {
@@ -529,22 +559,46 @@ impl SovereignCallbackClient {
                     }
                 }
             }
-            if !self.connected && call.outbox.is_some() {
+            if !self.connected
+                && call.outbox.is_some()
+                && (self.journal.is_none() || call.receipt_committed)
+            {
                 call.state = CallbackState::AckPending;
                 call.hold_reason = Some(CallbackHoldReason::TransportUnavailable);
             }
-        }
-        if !self.connected || self.calls.is_empty() {
-            return self.snapshots();
         }
         let call_count = self.calls.len();
         for offset in 0..call_count {
             let index = (self.next_poll + offset) % call_count;
             let call = &mut self.calls[index];
-            if call.state == CallbackState::Acknowledged || call.outbox.is_none() {
+            let Some(response) = call.outbox.as_ref() else {
+                continue;
+            };
+            if call.state == CallbackState::Acknowledged
+                || (!self.connected && (self.journal.is_none() || call.receipt_committed))
+            {
                 continue;
             }
             self.next_poll = (index + 1) % call_count;
+            if let Some(journal) = &self.journal
+                && !call.receipt_committed
+            {
+                if journal
+                    .record_cleanup(&call.identity, response)
+                    .await
+                    .is_err()
+                {
+                    call.state = CallbackState::Hold;
+                    call.hold_reason = Some(CallbackHoldReason::CleanupUnconfirmed);
+                    break;
+                }
+                call.receipt_committed = true;
+            }
+            if !self.connected {
+                call.state = CallbackState::AckPending;
+                call.hold_reason = Some(CallbackHoldReason::TransportUnavailable);
+                break;
+            }
             match read_status(&self.handle, call.identity.clone()).await {
                 Some(DynamicToolCleanupStatus::Acknowledged) => {
                     call.outbox = None;

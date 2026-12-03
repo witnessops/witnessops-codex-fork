@@ -163,7 +163,9 @@ reconciliation and is a different source state. Its build or test success does
 not update that installed binary. No installation, activation, production use,
 push or merge is part of the source recovery authorization.
 
-Reconnect recovery remains in memory and requires the retained original owner
-and server generation. Durable process-crash recovery/outboxes remain absent.
+The original November build kept reconnect state in memory. The current native
+foreground client also records callback obligations, execution claims and
+cleanup receipts across restart. See [process recovery](sovereign-callback-cleanup.md)
+for generation binding, the visible HOLD cases and delivery limits.
 Historical scope exclusions and unresolved candidates stay in the forensic
 inventory; no original source or evidence is deleted or overwritten.

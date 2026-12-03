@@ -24,7 +24,8 @@ const CAPABILITY_LENGTH: usize = 110;
 /// This type deliberately has no Debug implementation: a recovery capability
 /// must only leave this registry through the initial register result.
 pub(crate) struct DynamicToolRecovery {
-    instance: Uuid,
+    pub(crate) instance: Uuid,
+    pub(crate) journal: Option<crate::sovereign_callback_journal::CallbackJournal>,
     limit: usize,
     state: Mutex<RecoveryState>,
 }
@@ -63,11 +64,13 @@ pub(crate) enum RecoveryError {
     OwnerClosed,
     InvalidIdentity,
     OriginalThreadUnavailable,
+    DurableHold,
 }
 
 impl fmt::Display for RecoveryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
+            Self::DurableHold => "durable callback recovery is on HOLD",
             Self::AdmissionFull => "dynamic tool cleanup recovery capacity exhausted",
             Self::DuplicateRequest => "dynamic tool cleanup request identity is already registered",
             Self::OwnerClosed => "dynamic tool callback owner is disconnected",
@@ -89,6 +92,7 @@ impl DynamicToolRecovery {
     fn with_capacity(limit: usize) -> Self {
         Self {
             instance: Uuid::new_v4(),
+            journal: None,
             limit,
             state: Mutex::new(RecoveryState::default()),
         }
@@ -134,6 +138,26 @@ impl DynamicToolRecovery {
         // nonces keep the per-callback capability unguessable even when another
         // callback from this server instance has disclosed its instance prefix.
         let capability = format!("{}.{}.{}", self.instance, Uuid::new_v4(), Uuid::new_v4());
+        if let Some(journal) = &self.journal {
+            if state.records.values().any(|record| {
+                record.thread_id == thread_id && record.owner_detached && !record.acknowledged
+            }) {
+                return Err(RecoveryError::DurableHold);
+            }
+            journal
+                .reserve(
+                    self.instance,
+                    &DynamicToolCleanupIdentity {
+                        thread_id: thread_id.into(),
+                        turn_id: turn_id.into(),
+                        call_id: call_id.into(),
+                        request_id: request_id.clone(),
+                        capability: capability.clone(),
+                    },
+                )
+                .await
+                .map_err(|_| RecoveryError::DurableHold)?;
+        }
         state.records.insert(
             request_id,
             RecoveryRecord {
@@ -221,6 +245,12 @@ impl DynamicToolRecovery {
             .filter(|record| record.matches(identity))
             .ok_or(RecoveryError::InvalidIdentity)?;
         let already_acknowledged = record.acknowledged;
+        if let Some(journal) = &self.journal {
+            journal
+                .accept(self.instance, identity)
+                .await
+                .map_err(|_| RecoveryError::DurableHold)?;
+        }
         record.acknowledged = true;
         // Accepted tombstones need identity/receipt state, not a runtime pin.
         record.original_thread.take();
