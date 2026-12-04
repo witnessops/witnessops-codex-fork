@@ -500,11 +500,6 @@ jobs:
           # build to get that signal, so keep Bazel in `fastbuild` and disable
           # Rust debug assertions explicitly.
           bazel_wrapper_args=()
-          if [[ "${RUNNER_OS}" == "Windows" ]]; then
-            # Use the same native host toolchain as the Windows test shards.
-            bazel_wrapper_args+=(--windows-cross-compile)
-          fi
-
           bazel_build_args=(
             --compilation_mode=fastbuild
             --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=no
@@ -513,6 +508,15 @@ jobs:
             --build_metadata=TAG_job=verify-release-build
             --build_metadata=TAG_rust_debug_assertions=off
           )
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            # Verify release-only code with the native host toolchain and omit
+            # GNU-LLVM target line tables from these disposable CI binaries.
+            bazel_wrapper_args+=(--windows-cross-compile)
+            bazel_build_args+=(
+              --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=0
+              --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=debuginfo
+            )
+          fi
 
           bazel_target_lines="$(bash ./scripts/list-bazel-release-targets.sh)"
           bazel_targets=()
