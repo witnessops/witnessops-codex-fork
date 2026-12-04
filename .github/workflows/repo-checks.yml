@@ -139,6 +139,14 @@ jobs:
           free -h
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
 
+      - name: Reclaim hosted runner disk space for the cold Bazel build
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -euo pipefail
+          # The Linux GNU workspace does not use these preinstalled SDKs.
+          sudo rm -rf -- /usr/local/lib/android/sdk /usr/share/dotnet/sdk /usr/local/.ghcup/ghc
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
       - name: Prepare Bazel CI
         uses: ./.github/actions/prepare-bazel-ci
         with:
