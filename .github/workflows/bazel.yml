@@ -24,7 +24,7 @@ jobs:
     # PRs use the sharded Windows cross-compiled test jobs below. Post-merge
     # pushes to main also run the native Windows test job for broader Windows
     # signal without putting PR latency back on the critical path.
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && matrix.fork_timeout_minutes || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,10 +34,12 @@ jobs:
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
+            fork_timeout_minutes: 360
 
           # Linux
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            fork_timeout_minutes: 300
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-musl
           # 2026-02-27 Bazel tests have been flaky on arm in CI.
