@@ -152,20 +152,44 @@ mod tests {
         let waiter = tokio::spawn({
             let cleanup = Arc::clone(&cleanup);
             let cancel = cancel.clone();
-            async move { cleanup.cancel_turn_and_wait("turn", &cancel, false).await }
+            async move {
+                cleanup
+                    .cancel_turn_and_wait("turn", &cancel, /*all_cells*/ false)
+                    .await
+            }
         });
         cancel.cancelled().await;
-        assert!(!cleanup.resolve(Some("other"), "call", true).await);
-        assert!(!cleanup.resolve(Some("turn"), "other", true).await);
-        assert!(!cleanup.resolve(Some("turn"), "call", false).await);
+        assert!(
+            !cleanup
+                .resolve(Some("other"), "call", /*cleanup_complete*/ true)
+                .await
+        );
+        assert!(
+            !cleanup
+                .resolve(Some("turn"), "other", /*cleanup_complete*/ true)
+                .await
+        );
+        assert!(
+            !cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ false)
+                .await
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waiter.is_finished());
-        assert!(cleanup.resolve(Some("turn"), "call", true).await);
+        assert!(
+            cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ true)
+                .await
+        );
         tokio::time::timeout(Duration::from_secs(1), waiter)
             .await
             .unwrap()
             .unwrap();
-        assert!(!cleanup.resolve(Some("turn"), "call", true).await);
+        assert!(
+            !cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ true)
+                .await
+        );
     }
 
     #[tokio::test]
@@ -173,10 +197,14 @@ mod tests {
         let cleanup = DynamicToolCleanup::default();
         let cancel = CancellationToken::new();
         assert!(cleanup.register("turn", "call", cancel.clone()).await);
-        assert!(cleanup.resolve(Some("turn"), "call", false).await);
+        assert!(
+            cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ false)
+                .await
+        );
         tokio::time::timeout(
             Duration::from_secs(1),
-            cleanup.cancel_turn_and_wait("turn", &cancel, false),
+            cleanup.cancel_turn_and_wait("turn", &cancel, /*all_cells*/ false),
         )
         .await
         .unwrap();
@@ -194,16 +222,28 @@ mod tests {
             let current = current.clone();
             async move {
                 cleanup
-                    .cancel_turn_and_wait("current", &current, true)
+                    .cancel_turn_and_wait("current", &current, /*all_cells*/ true)
                     .await
             }
         });
         earlier.cancelled().await;
-        assert!(cleanup.resolve(Some("current"), "a", true).await);
+        assert!(
+            cleanup
+                .resolve(Some("current"), "a", /*cleanup_complete*/ true)
+                .await
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waiter.is_finished());
-        assert!(!cleanup.resolve(Some("current"), "b", true).await);
-        assert!(cleanup.resolve(Some("earlier"), "b", true).await);
+        assert!(
+            !cleanup
+                .resolve(Some("current"), "b", /*cleanup_complete*/ true)
+                .await
+        );
+        assert!(
+            cleanup
+                .resolve(Some("earlier"), "b", /*cleanup_complete*/ true)
+                .await
+        );
         tokio::time::timeout(Duration::from_secs(1), waiter)
             .await
             .unwrap()
@@ -219,12 +259,24 @@ mod tests {
         assert!(!cleanup.register("turn", "late", cancel.clone()).await);
         let waiter = tokio::spawn({
             let cleanup = Arc::clone(&cleanup);
-            async move { cleanup.cancel_turn_and_wait("turn", &cancel, false).await }
+            async move {
+                cleanup
+                    .cancel_turn_and_wait("turn", &cancel, /*all_cells*/ false)
+                    .await
+            }
         });
-        assert!(!cleanup.resolve(Some("turn"), "call", false).await);
+        assert!(
+            !cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ false)
+                .await
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waiter.is_finished());
-        assert!(cleanup.resolve(Some("turn"), "call", true).await);
+        assert!(
+            cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ true)
+                .await
+        );
         tokio::time::timeout(Duration::from_secs(1), waiter)
             .await
             .unwrap()
@@ -239,7 +291,11 @@ mod tests {
                 .register("first", "call", CancellationToken::new())
                 .await
         );
-        assert!(cleanup.resolve(Some("first"), "call", true).await);
+        assert!(
+            cleanup
+                .resolve(Some("first"), "call", /*cleanup_complete*/ true)
+                .await
+        );
         assert!(
             !cleanup
                 .register("first", "call", CancellationToken::new())
@@ -253,14 +309,22 @@ mod tests {
                 .register("second", "call", CancellationToken::new())
                 .await
         );
-        assert!(!cleanup.resolve(Some("first"), "call", true).await);
+        assert!(
+            !cleanup
+                .resolve(Some("first"), "call", /*cleanup_complete*/ true)
+                .await
+        );
         assert_eq!(cleanup.status("second", "call").await, Some(false));
-        assert!(cleanup.resolve(Some("second"), "call", true).await);
+        assert!(
+            cleanup
+                .resolve(Some("second"), "call", /*cleanup_complete*/ true)
+                .await
+        );
     }
 
     #[tokio::test]
     async fn capacity_retains_pending_obligations_and_resolved_identity_history() {
-        let cleanup = DynamicToolCleanup::with_capacity(2);
+        let cleanup = DynamicToolCleanup::with_capacity(/*limit*/ 2);
         assert!(
             cleanup
                 .register("turn", "a", CancellationToken::new())
@@ -278,7 +342,11 @@ mod tests {
         );
         assert_eq!(cleanup.status("turn", "a").await, Some(false));
         assert_eq!(cleanup.status("turn", "b").await, Some(false));
-        assert!(cleanup.resolve(Some("turn"), "a", false).await);
+        assert!(
+            cleanup
+                .resolve(Some("turn"), "a", /*cleanup_complete*/ false)
+                .await
+        );
         assert!(
             !cleanup
                 .register("turn", "a", CancellationToken::new())
@@ -289,7 +357,11 @@ mod tests {
                 .register("turn", "c", CancellationToken::new())
                 .await
         );
-        assert!(cleanup.resolve(Some("turn"), "b", true).await);
+        assert!(
+            cleanup
+                .resolve(Some("turn"), "b", /*cleanup_complete*/ true)
+                .await
+        );
     }
 
     #[tokio::test]
@@ -302,8 +374,16 @@ mod tests {
         assert_eq!(cleanup.status("turn", "other").await, None);
         cancellation.cancel();
         assert_eq!(cleanup.status("turn", "call").await, Some(true));
-        assert!(!cleanup.resolve(Some("turn"), "call", false).await);
-        assert!(cleanup.resolve(Some("turn"), "call", true).await);
+        assert!(
+            !cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ false)
+                .await
+        );
+        assert!(
+            cleanup
+                .resolve(Some("turn"), "call", /*cleanup_complete*/ true)
+                .await
+        );
         // Absence alone is deliberately not an idempotent acknowledgement.
         assert_eq!(cleanup.status("turn", "call").await, None);
     }
@@ -341,7 +421,7 @@ mod tests {
                     content_items: Vec::new(),
                     success: true,
                 },
-                true,
+                /*cleanup_complete*/ true,
             )
             .await;
         assert_eq!(
@@ -354,9 +434,11 @@ mod tests {
         ));
         tokio::time::timeout(
             Duration::from_secs(1),
-            session
-                .dynamic_tool_cleanup
-                .cancel_turn_and_wait("turn", &cancellation, false),
+            session.dynamic_tool_cleanup.cancel_turn_and_wait(
+                "turn",
+                &cancellation,
+                /*all_cells*/ false,
+            ),
         )
         .await
         .expect("verified normal cleanup precedes cancellation teardown");

@@ -932,7 +932,7 @@ async fn exec(
         network_sandbox_policy,
         stdout_stream,
         after_spawn,
-        false,
+        /*sandbox_control*/ false,
     )
     .await
 }

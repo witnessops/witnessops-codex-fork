@@ -12197,8 +12197,16 @@ async fn sovereign_owner_sampled_interrupt_waits_for_callback_cleanup() {
         .expect("interrupt must cancel the callback");
     assert!(session.active_turn.lock().await.is_none());
     assert!(!interrupt.is_finished());
-    assert!(!cleanup.resolve(Some(&turn.sub_id), "call", false).await);
-    assert!(cleanup.resolve(Some(&turn.sub_id), "call", true).await);
+    assert!(
+        !cleanup
+            .resolve(Some(&turn.sub_id), "call", /*cleanup_complete*/ false)
+            .await
+    );
+    assert!(
+        cleanup
+            .resolve(Some(&turn.sub_id), "call", /*cleanup_complete*/ true)
+            .await
+    );
     timeout(Duration::from_secs(5), interrupt)
         .await
         .expect("acknowledgement must release the interrupt")

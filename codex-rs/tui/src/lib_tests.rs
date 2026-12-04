@@ -45,7 +45,7 @@ async fn sovereign_native_startup_rejects_incompatible_options_before_terminal()
             cli,
             Arg0DispatchPaths::default(),
             LoaderOverrides::without_managed_config_for_tests(),
-            None,
+            /*explicit_remote_endpoint*/ None,
         )
         .await
         .err()

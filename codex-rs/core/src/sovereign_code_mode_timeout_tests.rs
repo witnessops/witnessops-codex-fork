@@ -128,7 +128,7 @@ async fn exercise(terminate: bool) -> Result<()> {
                 max_output_tokens: None,
             },
             Arc::new(NoopCodeModeSessionDelegate),
-            None,
+            /*preempt*/ None,
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -138,7 +138,7 @@ async fn exercise(terminate: bool) -> Result<()> {
         RuntimeResponse::Yielded { .. }
     ));
     let pid = recorder.pid()?;
-    let observer = timeout(TEST_TIMEOUT, observe(pid, &program, true)).await?;
+    let observer = timeout(TEST_TIMEOUT, observe(pid, &program, /*stop*/ true)).await?;
     let wait = || WaitRequest {
         cell_id: id.clone(),
         yield_time_ms: 0,
@@ -148,7 +148,7 @@ async fn exercise(terminate: bool) -> Result<()> {
         if terminate {
             session.terminate(id.clone().into()).await
         } else {
-            session.wait(wait(), None).await
+            session.wait(wait(), /*preempt*/ None).await
         }
     })
     .await?;
@@ -179,7 +179,7 @@ async fn exercise(terminate: bool) -> Result<()> {
     );
     assert!(
         session
-            .wait(wait(), None)
+            .wait(wait(), /*preempt*/ None)
             .await
             .unwrap_err()
             .contains("stale")
@@ -194,7 +194,8 @@ async fn exercise(terminate: bool) -> Result<()> {
     assert_eq!(recorder.invocations()?.len(), 2);
     let replacement = recorder.pid()?;
     assert_ne!(replacement, pid);
-    let replacement_observer = timeout(TEST_TIMEOUT, observe(replacement, &program, false)).await?;
+    let replacement_observer =
+        timeout(TEST_TIMEOUT, observe(replacement, &program, /*stop*/ false)).await?;
     session.shutdown().await.map_err(anyhow::Error::msg)?;
     drop(session);
     drop(provider);
@@ -205,11 +206,11 @@ async fn exercise(terminate: bool) -> Result<()> {
 #[tokio::test]
 #[ignore = "requires the real local code-mode host and its keepalive deadline"]
 async fn sovereign_transport_timeout_wait() -> Result<()> {
-    exercise(false).await
+    exercise(/*terminate*/ false).await
 }
 
 #[tokio::test]
 #[ignore = "requires the real local code-mode host and its keepalive deadline"]
 async fn sovereign_transport_timeout_terminate() -> Result<()> {
-    exercise(true).await
+    exercise(/*terminate*/ true).await
 }

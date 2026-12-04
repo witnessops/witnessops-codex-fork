@@ -3520,9 +3520,9 @@ async fn sovereign_owner_allowlist_exposes_only_code_mode_wrappers() {
         &step.settings.model_info,
         &step.environments,
         &step.mcp,
-        false,
+        /*apps_enabled*/ false,
         &turn.extension_data,
-        None,
+        /*tool_suggest_candidates*/ None,
         session.dynamic_tools().await.as_ref(),
     )
     .expect("construct restrictive model-visible router");
@@ -3574,9 +3574,9 @@ async fn sovereign_owner_model_metadata_can_override_feature_only_code_mode_sett
         &step.settings.model_info,
         &step.environments,
         &step.mcp,
-        false,
+        /*apps_enabled*/ false,
         &turn.extension_data,
-        None,
+        /*tool_suggest_candidates*/ None,
         session.dynamic_tools().await.as_ref(),
     )
     .expect("construct requested mode for synthetic counterexample");
@@ -3635,9 +3635,9 @@ async fn sovereign_owner_effective_mode_fail_closed_matrix() {
             &step.settings.model_info,
             &step.environments,
             &step.mcp,
-            false,
+            /*apps_enabled*/ false,
             &turn.extension_data,
-            None,
+            /*tool_suggest_candidates*/ None,
             session.dynamic_tools().await.as_ref(),
         );
         match (should_pass, result) {
@@ -3682,9 +3682,9 @@ async fn sovereign_owner_effective_mode_requirement_is_opt_in() {
             &step.settings.model_info,
             &step.environments,
             &step.mcp,
-            false,
+            /*apps_enabled*/ false,
             &turn.extension_data,
-            None,
+            /*tool_suggest_candidates*/ None,
             session.dynamic_tools().await.as_ref(),
         )
         .expect("ordinary Codex Direct mode should not be owner-gated"),
@@ -3764,8 +3764,16 @@ async fn sovereign_owner_inventory_filters_fake_app_mcp_browser_dynamic_and_chil
                 dyn for<'call> ToolExecutor<ExtensionToolCall<'call>>,
             >],
         &[
-            dynamic_tool(Some("witnessops"), "read_head", false),
-            dynamic_tool(None, "dynamic_echo", false),
+            dynamic_tool(
+                Some("witnessops"),
+                "read_head",
+                /*defer_loading*/ false,
+            ),
+            dynamic_tool(
+                /*namespace*/ None,
+                "dynamic_echo",
+                /*defer_loading*/ false,
+            ),
         ],
     );
     let router = ToolRouter::from_registry(
