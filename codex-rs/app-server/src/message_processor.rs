@@ -428,7 +428,7 @@ impl MessageProcessor {
                     outgoing.clone(),
                     thread_state_manager.clone(),
                 )),
-                None,
+                /*external_time_provider*/ None,
             )
             .with_guardian_policy_loader(Arc::new(config_manager.clone()));
             match code_mode_session_provider {

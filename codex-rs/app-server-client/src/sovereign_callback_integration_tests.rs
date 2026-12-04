@@ -59,7 +59,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn start(call_id: &str) -> Result<Self> {
-        Self::start_inner(call_id, None).await
+        Self::start_inner(call_id, /*history_mode*/ None).await
     }
 
     pub(super) async fn start_persisted(

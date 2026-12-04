@@ -282,8 +282,8 @@ impl ThreadScopedOutgoingMessageSender {
                 Some(self.connection_ids.as_slice()),
                 payload,
                 Some(self.thread_id),
-                None,
-                true,
+                /*original_thread*/ None,
+                /*requires_cleanup*/ true,
             )
             .await
     }
@@ -491,7 +491,7 @@ impl OutgoingMessageSender {
                     content_items: response.content_items.into_iter().map(Into::into).collect(),
                     success: response.success,
                 },
-                true,
+                /*cleanup_complete*/ true,
             )
             .await;
         recovery.acknowledge(identity).await
@@ -658,8 +658,14 @@ impl OutgoingMessageSender {
         request: ServerRequestPayload,
         thread_id: Option<ThreadId>,
     ) -> (RequestId, oneshot::Receiver<ClientRequestResult>) {
-        self.send_request_with_origin(connection_ids, request, thread_id, None, false)
-            .await
+        self.send_request_with_origin(
+            connection_ids,
+            request,
+            thread_id,
+            /*original_thread*/ None,
+            /*requires_cleanup*/ false,
+        )
+        .await
     }
 
     async fn send_request_with_origin(

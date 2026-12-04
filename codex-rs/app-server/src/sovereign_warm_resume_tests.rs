@@ -117,16 +117,21 @@ fn assert_exact_owner_policy(policy: &ToolPolicy) -> Result<()> {
 
 #[tokio::test]
 async fn sovereign_warm_resume_preserves_host_owned_tool_policy() -> Result<()> {
-    run_policy_resume_regression(false, false).await
+    run_policy_resume_regression(/*cold_resume*/ false, /*probe_filesystem*/ false).await
 }
 
 #[tokio::test]
 async fn sovereign_cold_resume_reinjects_host_owned_tool_policy() -> Result<()> {
-    run_policy_resume_regression(true, false).await
+    run_policy_resume_regression(/*cold_resume*/ true, /*probe_filesystem*/ false).await
 }
 
 async fn run_policy_resume_regression(cold_resume: bool, probe_filesystem: bool) -> Result<()> {
-    run_policy_resume_regression_with_descendants(cold_resume, probe_filesystem, None).await
+    run_policy_resume_regression_with_descendants(
+        cold_resume,
+        probe_filesystem,
+        /*descendant_timeout*/ None,
+    )
+    .await
 }
 
 async fn run_policy_resume_regression_with_descendants(
@@ -197,7 +202,9 @@ enabled = false
             .build()
             .await?,
     );
-    let auth = AuthManager::shared_from_config(config.as_ref(), false).await?;
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
     // Real paginated resume needs an indexed local store. The shared tracing
     // harness normally omits SQLite because its tests do not resume threads.
     let state_db = codex_state::StateRuntime::init(
@@ -209,7 +216,7 @@ enabled = false
         config,
         auth,
         Some(Arc::clone(&state_db)),
-        None,
+        /*code_mode_session_provider*/ None,
         crate::DynamicToolOwnerMode::SovereignReadHead,
     )
     .await;
@@ -240,7 +247,7 @@ enabled = false
             &mut outgoing,
             owner_id,
             &owner,
-            3,
+            /*id*/ 3,
             "thread/start",
             json!({"cwd": OWNER_CWD, "model": "gpt-5.6-terra",
                 "permissions": "wops-codex-ops-read", "ephemeral": false}),
@@ -412,7 +419,7 @@ enabled = false
                     &mut outgoing,
                     observer_id,
                     &observer,
-                    8,
+                    /*id*/ 8,
                     "thread/resume",
                     params,
                 )
@@ -443,7 +450,7 @@ enabled = false
                 &mut outgoing,
                 observer_id,
                 &observer,
-                9,
+                /*id*/ 9,
                 "thread/resume",
                 json!({"threadId": started.thread.id, "excludeTurns": true}),
             )
@@ -528,32 +535,62 @@ enabled = false
 // requests below still enter through the real public app-server request handler.
 #[tokio::test]
 async fn sovereign_fork_injects_exact_host_owned_tool_policy() -> Result<()> {
-    run_policy_fork_regression(false, false, false, false, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_restricts_unrestricted_parent_policy() -> Result<()> {
-    run_policy_fork_regression(true, false, false, false, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_code_mode_only_inventory() -> Result<()> {
-    run_policy_fork_regression(false, true, false, false, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ true,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_code_mode_only_inventory_from_unrestricted_parent() -> Result<()> {
-    run_policy_fork_regression(true, true, false, false, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ true,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_refuses_direct_and_nested_dispatch() -> Result<()> {
-    run_policy_fork_regression(false, false, true, false, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ true, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_refuses_dispatch_from_unrestricted_parent() -> Result<()> {
-    run_policy_fork_regression(true, false, true, false, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ true, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[expect(
@@ -632,7 +669,9 @@ enabled = false
             .build()
             .await?,
     );
-    let auth = AuthManager::shared_from_config(config.as_ref(), false).await?;
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
     // Real paginated resume needs an indexed local store. The shared tracing
     // harness normally omits SQLite because its tests do not resume threads.
     let state_db = codex_state::StateRuntime::init(
@@ -670,7 +709,7 @@ enabled = false
             &mut outgoing,
             connection_id,
             &session,
-            1,
+            /*id*/ 1,
             "initialize",
             json!({"clientInfo": {"name": "offline-fork-regression", "version": "1"},
                 "capabilities": {"experimentalApi": true}}),
@@ -694,7 +733,7 @@ enabled = false
                 &mut outgoing,
                 connection_id,
                 &session,
-                2,
+                /*id*/ 2,
                 "thread/start",
                 json!({"cwd": OWNER_CWD, "model": "gpt-5.6-terra",
                     "permissions": "wops-codex-ops-read", "ephemeral": false}),
@@ -759,7 +798,7 @@ enabled = false
             &mut outgoing,
             connection_id,
             &session,
-            3,
+            /*id*/ 3,
             "thread/fork",
             params,
         )
@@ -1060,32 +1099,62 @@ enabled = false
 
 #[tokio::test]
 async fn sovereign_fork_v8_worker_refusals() -> Result<()> {
-    run_policy_fork_regression(false, false, false, true, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ true, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_v8_worker_refusals_from_unrestricted_parent() -> Result<()> {
-    run_policy_fork_regression(true, false, false, true, false, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ true, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_cancellation_cleans_yielded_cell_and_helper() -> Result<()> {
-    run_policy_fork_regression(false, false, false, false, true, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ true,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_cancellation_from_unrestricted_parent() -> Result<()> {
-    run_policy_fork_regression(true, false, false, false, true, false, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ true,
+        /*probe_replay*/ false, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_cancelled_cell_replay_preserves_replacement() -> Result<()> {
-    run_policy_fork_regression(false, false, false, false, false, true, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ true, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_fork_cancelled_cell_replay_from_unrestricted_parent() -> Result<()> {
-    run_policy_fork_regression(true, false, false, false, false, true, false).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ true, /*probe_filesystem*/ false,
+    )
+    .await
 }
 
 // Synthetic filesystem fixtures are independent of the supervisor's read_head
@@ -1285,8 +1354,8 @@ print(json.dumps(result))
             &snapshot.workspace_roots,
             &Some(helper.clone()),
             &None,
-            false,
-            None,
+            /*use_legacy_landlock*/ false,
+            /*stdout_stream*/ None,
         )
         .await?;
         let record = json!({
@@ -1344,22 +1413,32 @@ print(json.dumps(result))
 
 #[tokio::test]
 async fn sovereign_filesystem_confidentiality_warm_resume() -> Result<()> {
-    run_policy_resume_regression(false, true).await
+    run_policy_resume_regression(/*cold_resume*/ false, /*probe_filesystem*/ true).await
 }
 
 #[tokio::test]
 async fn sovereign_filesystem_confidentiality_cold_resume() -> Result<()> {
-    run_policy_resume_regression(true, true).await
+    run_policy_resume_regression(/*cold_resume*/ true, /*probe_filesystem*/ true).await
 }
 
 #[tokio::test]
 async fn sovereign_filesystem_confidentiality_fork() -> Result<()> {
-    run_policy_fork_regression(false, false, false, false, false, false, true).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ false, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ true,
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_filesystem_confidentiality_fork_unrestricted_parent() -> Result<()> {
-    run_policy_fork_regression(true, false, false, false, false, false, true).await
+    run_policy_fork_regression(
+        /*unrestricted_parent*/ true, /*inspect_inventory*/ false,
+        /*probe_dispatch*/ false, /*probe_v8*/ false, /*probe_cancel*/ false,
+        /*probe_replay*/ false, /*probe_filesystem*/ true,
+    )
+    .await
 }
 
 #[cfg(target_os = "linux")]
@@ -1403,7 +1482,9 @@ enabled = false
             .build()
             .await?,
     );
-    let auth = AuthManager::shared_from_config(config.as_ref(), false).await?;
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
     let state_db = codex_state::StateRuntime::init(
         config.sqlite_config().clone(),
         "offline_policy_fixture".into(),
@@ -1413,18 +1494,18 @@ enabled = false
         config,
         auth,
         Some(Arc::clone(&state_db)),
-        None,
+        /*code_mode_session_provider*/ None,
         crate::DynamicToolOwnerMode::Normal,
     )
     .await;
     let connection_id = ConnectionId(401);
     let session = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
     let result: Result<()> = async {
-        let initialized: InitializeResponse = request(&processor, &mut outgoing, connection_id, &session, 1, "initialize",
+        let initialized: InitializeResponse = request(&processor, &mut outgoing, connection_id, &session, /*id*/ 1, "initialize",
             json!({"clientInfo":{"name":"ordinary-client-regression","version":"1"},"capabilities":{"experimentalApi":true}})).await?;
         anyhow::ensure!(!initialized.sovereign_read_head, "ordinary server claimed owner mode");
         processor.connection_initialized(connection_id, session.request_attestation()).await;
-        let started: ThreadStartResponse = request(&processor, &mut outgoing, connection_id, &session, 2, "thread/start",
+        let started: ThreadStartResponse = request(&processor, &mut outgoing, connection_id, &session, /*id*/ 2, "thread/start",
             json!({"cwd":workspace.path(),"model":"gpt-6-astra","permissions":":read-only","ephemeral":false,
                 "dynamicTools":[{"name":"ordinary_fixture","description":"Harmless caller-supplied fixture","inputSchema":{"type":"object","properties":{}}}]})).await?;
         anyhow::ensure!(started.model == "gpt-6-astra", "normal model was pinned to Sovereign");
@@ -1435,10 +1516,10 @@ enabled = false
         anyhow::ensure!(thread.thread_extension_data().get::<ToolPolicy>().is_none(), "normal thread inherited owner allowlist");
         thread.ensure_rollout_materialized().await;
         thread.flush_rollout().await?;
-        let resumed: ThreadResumeResponse = request(&processor, &mut outgoing, connection_id, &session, 3, "thread/resume",
+        let resumed: ThreadResumeResponse = request(&processor, &mut outgoing, connection_id, &session, /*id*/ 3, "thread/resume",
             json!({"threadId":started.thread.id,"excludeTurns":true})).await?;
         anyhow::ensure!(resumed.model == "gpt-6-astra", "normal resume was pinned to Sovereign");
-        let forked: codex_app_server_protocol::ThreadForkResponse = request(&processor, &mut outgoing, connection_id, &session, 4, "thread/fork",
+        let forked: codex_app_server_protocol::ThreadForkResponse = request(&processor, &mut outgoing, connection_id, &session, /*id*/ 4, "thread/fork",
             json!({"threadId":started.thread.id,"excludeTurns":true,"ephemeral":true})).await?;
         anyhow::ensure!(forked.model == "gpt-6-astra", "normal fork was pinned to Sovereign");
         let child = processor.thread_processor.thread_manager.get_thread(ThreadId::from_string(&forked.thread.id)?).await?;
@@ -1504,7 +1585,11 @@ enabled = false
                 .build()
                 .await?,
         );
-        let auth = AuthManager::shared_from_config(config.as_ref(), false).await?;
+        let auth = AuthManager::shared_from_config(
+            config.as_ref(),
+            /*enable_codex_api_key_env*/ false,
+        )
+        .await?;
         let state_db = codex_state::StateRuntime::init(
             config.sqlite_config().clone(),
             "offline_policy_fixture".into(),
@@ -1514,7 +1599,7 @@ enabled = false
             Arc::clone(&config),
             auth,
             Some(Arc::clone(&state_db)),
-            None,
+            /*code_mode_session_provider*/ None,
             crate::DynamicToolOwnerMode::SovereignReadHead,
         )
         .await;
@@ -1529,7 +1614,7 @@ enabled = false
         };
         let initialized = harness
             .request(
-                1,
+                /*id*/ 1,
                 "initialize",
                 json!({
                     "clientInfo": {"name": "immutable-policy-audit", "version": "1"},
@@ -1696,7 +1781,7 @@ async fn sovereign_warm_resume_audits_captured_policy(variant: &str) -> Result<(
         }
         let reply = h
             .request(
-                2,
+                /*id*/ 2,
                 "thread/resume",
                 json!({"threadId": started.thread_id.to_string(), "excludeTurns": true}),
             )
@@ -1744,7 +1829,7 @@ async fn sovereign_warm_resume_retains_live_setting_mutation_locks(
     let result: Result<()> = async {
         let started = h
             .request(
-                2,
+                /*id*/ 2,
                 "thread/start",
                 json!({"cwd": OWNER_CWD, "historyMode": "legacy"}),
             )
@@ -1785,7 +1870,7 @@ async fn sovereign_warm_resume_retains_live_setting_mutation_locks(
         thread.flush_rollout().await?;
         let resumed = h
             .request(
-                3,
+                /*id*/ 3,
                 "thread/resume",
                 json!({"threadId": thread_id.to_string(), "excludeTurns": true}),
             )
@@ -1830,8 +1915,8 @@ async fn sovereign_owner_resume_refuses_daemon_recovery(admitted_owner: bool) ->
                     exclude_turns: true,
                     ..Default::default()
                 },
-                None,
-                None,
+                /*app_server_client_name*/ None,
+                /*app_server_client_version*/ None,
                 codex_protocol::mcp::ClientMcpExtensions::default(),
             )
             .await;

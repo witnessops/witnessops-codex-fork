@@ -529,7 +529,7 @@ async fn start_app_server(
         state_db,
         environment_manager,
         embedded_network_policy,
-        false,
+        /*sovereign_read_head*/ false,
     )
     .await
 }

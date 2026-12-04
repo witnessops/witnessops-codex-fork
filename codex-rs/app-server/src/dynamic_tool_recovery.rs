@@ -109,8 +109,10 @@ impl DynamicToolRecovery {
         call_id: &str,
         owner: ConnectionId,
     ) -> Result<String, RecoveryError> {
-        self.register_with_origin(request_id, thread_id, turn_id, call_id, owner, None)
-            .await
+        self.register_with_origin(
+            request_id, thread_id, turn_id, call_id, owner, /*original_thread*/ None,
+        )
+        .await
     }
 
     /// Production dispatch supplies the original conversation before sending
@@ -314,8 +316,8 @@ mod tests {
     #[tokio::test]
     async fn every_identity_component_and_capability_must_match() {
         let recovery = DynamicToolRecovery::default();
-        let identity = register(&recovery, 1, ConnectionId(1)).await;
-        let other = register(&recovery, 2, ConnectionId(2)).await;
+        let identity = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
+        let other = register(&recovery, /*request_id*/ 2, ConnectionId(2)).await;
         let mut wrong = Vec::new();
         for field in [
             "thread",
@@ -354,7 +356,7 @@ mod tests {
     #[tokio::test]
     async fn exact_acknowledgement_retries_are_idempotent_after_disconnect() {
         let recovery = DynamicToolRecovery::default();
-        let identity = register(&recovery, 1, ConnectionId(1)).await;
+        let identity = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
         recovery.mark_detached(ConnectionId(1)).await;
         assert_eq!(
             recovery.lookup(&identity).await.unwrap(),
@@ -373,8 +375,8 @@ mod tests {
     #[tokio::test]
     async fn disconnect_only_detaches_its_original_callbacks() {
         let recovery = DynamicToolRecovery::default();
-        let first = register(&recovery, 1, ConnectionId(1)).await;
-        let second = register(&recovery, 2, ConnectionId(2)).await;
+        let first = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
+        let second = register(&recovery, /*request_id*/ 2, ConnectionId(2)).await;
         recovery.mark_detached(ConnectionId(1)).await;
         let first = recovery.lookup(&first).await.unwrap();
         let second = recovery.lookup(&second).await.unwrap();
@@ -398,14 +400,14 @@ mod tests {
                 .await,
             Err(RecoveryError::OwnerClosed)
         );
-        register(&recovery, 2, ConnectionId(2)).await;
+        register(&recovery, /*request_id*/ 2, ConnectionId(2)).await;
     }
 
     #[tokio::test]
     async fn capacity_never_evicts_pending_records_or_accepted_tombstones() {
-        let recovery = DynamicToolRecovery::with_capacity(2);
-        let pending = register(&recovery, 1, ConnectionId(1)).await;
-        let accepted = register(&recovery, 2, ConnectionId(2)).await;
+        let recovery = DynamicToolRecovery::with_capacity(/*limit*/ 2);
+        let pending = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
+        let accepted = register(&recovery, /*request_id*/ 2, ConnectionId(2)).await;
         assert!(!recovery.acknowledge(&accepted).await.unwrap());
         assert_eq!(
             recovery
@@ -427,7 +429,7 @@ mod tests {
     #[tokio::test]
     async fn request_ids_cannot_be_replaced_after_acknowledgement() {
         let recovery = DynamicToolRecovery::default();
-        let identity = register(&recovery, 1, ConnectionId(1)).await;
+        let identity = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
         recovery.acknowledge(&identity).await.unwrap();
         assert_eq!(
             recovery
@@ -448,8 +450,8 @@ mod tests {
     async fn capability_cannot_cross_server_instances_or_appear_in_snapshots() {
         let first = DynamicToolRecovery::default();
         let second = DynamicToolRecovery::default();
-        let original = register(&first, 1, ConnectionId(1)).await;
-        let replacement = register(&second, 1, ConnectionId(1)).await;
+        let original = register(&first, /*request_id*/ 1, ConnectionId(1)).await;
+        let replacement = register(&second, /*request_id*/ 1, ConnectionId(1)).await;
         assert_ne!(original.capability, replacement.capability);
         assert_eq!(
             second.acknowledge(&original).await,
@@ -467,8 +469,8 @@ mod tests {
 
     #[tokio::test]
     async fn exhausted_closed_owner_history_preserves_existing_recovery() {
-        let recovery = DynamicToolRecovery::with_capacity(2);
-        let identity = register(&recovery, 1, ConnectionId(1)).await;
+        let recovery = DynamicToolRecovery::with_capacity(/*limit*/ 2);
+        let identity = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
         for id in [ConnectionId(1), ConnectionId(2), ConnectionId(3)] {
             recovery.mark_detached(id).await;
         }
@@ -493,7 +495,7 @@ mod tests {
     #[tokio::test]
     async fn missing_original_instance_is_not_resolved_from_current_thread_id() {
         let recovery = DynamicToolRecovery::default();
-        let identity = register(&recovery, 1, ConnectionId(1)).await;
+        let identity = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
         assert!(matches!(
             recovery.pending_original(&identity).await,
             Err(RecoveryError::OriginalThreadUnavailable)
@@ -511,7 +513,7 @@ mod tests {
     #[tokio::test]
     async fn pending_original_only_returns_none_for_an_exact_accepted_receipt() {
         let recovery = DynamicToolRecovery::default();
-        let identity = register(&recovery, 1, ConnectionId(1)).await;
+        let identity = register(&recovery, /*request_id*/ 1, ConnectionId(1)).await;
         assert!(matches!(
             recovery.pending_original(&identity).await,
             Err(RecoveryError::OriginalThreadUnavailable)

@@ -186,7 +186,7 @@ impl SovereignCallbackSupervisor {
         endpoint: String,
     ) -> io::Result<Self> {
         validate_native_root(&root)?;
-        Self::start_inner(handle, root, endpoint, true)
+        Self::start_inner(handle, root, endpoint, /*native_root_bound*/ true)
     }
 
     #[cfg(test)]
@@ -196,7 +196,13 @@ impl SovereignCallbackSupervisor {
         endpoint: String,
         native_root_bound: bool,
     ) -> io::Result<Self> {
-        Self::start_with_optional_journal(handle, root, endpoint, native_root_bound, None)
+        Self::start_with_optional_journal(
+            handle,
+            root,
+            endpoint,
+            native_root_bound,
+            /*journal*/ None,
+        )
     }
 
     pub(crate) async fn start_durable(
@@ -211,7 +217,13 @@ impl SovereignCallbackSupervisor {
                 codex_home,
             )
             .await?;
-        Self::start_with_optional_journal(handle, root, endpoint, true, Some(journal))
+        Self::start_with_optional_journal(
+            handle,
+            root,
+            endpoint,
+            /*native_root_bound*/ true,
+            Some(journal),
+        )
     }
 
     fn start_with_optional_journal(
@@ -938,14 +950,14 @@ mod tests {
                 handle,
                 root.path().to_owned(),
                 "fixture".into(),
-                false,
+                /*native_root_bound*/ false,
             )
             .unwrap();
             let mut response = scope_response();
             response["cwd"] = serde_json::json!("/tmp/wrong-root");
             assert!(
                 owner
-                    .response(method, &Ok(Ok(response)), None)
+                    .response(method, &Ok(Ok(response)), /*execution*/ None)
                     .await
                     .is_err()
             );
@@ -966,7 +978,11 @@ mod tests {
 
     async fn admit(owner: &SovereignCallbackSupervisor) -> io::Result<()> {
         owner
-            .response("thread/start", &Ok(Ok(scope_response())), None)
+            .response(
+                "thread/start",
+                &Ok(Ok(scope_response())),
+                /*execution*/ None,
+            )
             .await
     }
     async fn until(mut predicate: impl FnMut() -> bool) -> Result<(), tokio::time::error::Elapsed> {
@@ -986,17 +1002,19 @@ mod tests {
             handle,
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )
         .unwrap();
-        let execution = owner.begin_execution("thread/start", None).unwrap();
-        assert!(owner.check_method("thread/start", None).is_ok());
+        let execution = owner
+            .begin_execution("thread/start", /*params*/ None)
+            .unwrap();
+        assert!(owner.check_method("thread/start", /*params*/ None).is_ok());
         let drain_owner = owner.clone();
         let drain = tokio::spawn(async move { drain_owner.drain().await });
         until(|| owner.inner.phase.load(Ordering::Acquire) == CLOSING).await?;
         admit(&owner).await?;
         assert!(!drain.is_finished());
-        assert!(owner.check_method("turn/start", None).is_err());
+        assert!(owner.check_method("turn/start", /*params*/ None).is_err());
         drop(execution);
         tokio::time::timeout(Duration::from_secs(3), drain)
             .await
@@ -1013,7 +1031,7 @@ mod tests {
             handle,
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )
         .unwrap();
         admit(&owner).await?;
@@ -1029,11 +1047,11 @@ mod tests {
             "config/batchWrite",
         ] {
             assert!(
-                owner.check_method(method, None).is_err(),
+                owner.check_method(method, /*params*/ None).is_err(),
                 "execution/mutation method admitted: {method}"
             );
         }
-        assert!(owner.check_method("config/read", None).is_ok());
+        assert!(owner.check_method("config/read", /*params*/ None).is_ok());
         assert!(
             owner
                 .check_method(
@@ -1096,7 +1114,7 @@ mod tests {
             handle,
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )
         .unwrap();
         let old = slot();
@@ -1108,19 +1126,19 @@ mod tests {
         assert!(
             get(&Arc::downgrade(&old))
                 .unwrap()
-                .check_method("turn/start", None)
+                .check_method("turn/start", /*params*/ None)
                 .is_err()
         );
         assert!(super::owner(&new).is_some());
         owner.disconnected();
         assert_eq!(owner.inner.phase.load(Ordering::Acquire), READY);
-        assert!(owner.check_method("turn/start", None).is_err());
+        assert!(owner.check_method("turn/start", /*params*/ None).is_err());
         assert!(
             owner
                 .response(
                     "thread/start",
                     &Ok(Ok(serde_json::json!({"thread":{"id":"late"}}))),
-                    None
+                    /*execution*/ None
                 )
                 .await
                 .is_err()
@@ -1136,7 +1154,7 @@ mod tests {
             handle.clone(),
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )
         .unwrap();
         admit(&owner).await?;
@@ -1212,7 +1230,7 @@ mod tests {
             handle.clone(),
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )
         .unwrap();
         admit(&owner).await?;
@@ -1311,7 +1329,7 @@ mod tests {
             handle,
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )?;
         admit(&owner).await?;
         owner.inner.phase.store(RECOVERY_ONLY, Ordering::Release);
@@ -1488,7 +1506,11 @@ mod tests {
         // A read response is not bound to the resume execution lease. Neither it
         // nor a failed interrupt is authority to infer terminal turn state.
         owner
-            .response("thread/read", &Ok(Ok(terminal.clone())), None)
+            .response(
+                "thread/read",
+                &Ok(Ok(terminal.clone())),
+                /*execution*/ None,
+            )
             .await
             .unwrap();
         owner
@@ -1497,12 +1519,16 @@ mod tests {
                 &Ok(Ok(
                     serde_json::json!({"data":[{"id":"turn","status":"completed"}]}),
                 )),
-                None,
+                /*execution*/ None,
             )
             .await
             .unwrap();
         owner
-            .response("thread/resume", &Ok(Ok(terminal.clone())), None)
+            .response(
+                "thread/resume",
+                &Ok(Ok(terminal.clone())),
+                /*execution*/ None,
+            )
             .await
             .unwrap();
         for method in ["thread/resume", "turn/interrupt"] {
@@ -1510,7 +1536,7 @@ mod tests {
                 .response(
                     method,
                     &Err(io::Error::other("transport unavailable")),
-                    None,
+                    /*execution*/ None,
                 )
                 .await
                 .unwrap();
@@ -1522,7 +1548,7 @@ mod tests {
                         message: "no active turn to interrupt".into(),
                         data: None,
                     })),
-                    None,
+                    /*execution*/ None,
                 )
                 .await
                 .unwrap();
@@ -1780,7 +1806,7 @@ mod tests {
             handle.clone(),
             root.path().to_owned(),
             "fixture".into(),
-            false,
+            /*native_root_bound*/ false,
         )
         .unwrap();
         admit(&owner).await?;
@@ -1894,13 +1920,13 @@ mod tests {
     #[tokio::test]
     async fn recovery_actual_server_lost_terminal_notification_resumes_and_drains()
     -> anyhow::Result<()> {
-        actual_server_lost_terminal_notification(false).await
+        actual_server_lost_terminal_notification(/*paginated*/ false).await
     }
 
     #[tokio::test]
     async fn recovery_actual_server_paginated_resume_waits_for_terminal_page() -> anyhow::Result<()>
     {
-        actual_server_lost_terminal_notification(true).await
+        actual_server_lost_terminal_notification(/*paginated*/ true).await
     }
 
     async fn actual_server_lost_terminal_notification(paginated: bool) -> anyhow::Result<()> {
@@ -1922,13 +1948,13 @@ mod tests {
             proxy.clone(),
             actual.repo.path().to_owned(),
             "actual-in-process".into(),
-            false,
+            /*native_root_bound*/ false,
         )?;
         retained
             .response(
                 "thread/start",
                 &Ok(Ok(serde_json::to_value(&actual.start_response)?)),
-                None,
+                /*execution*/ None,
             )
             .await?;
         assert!(retained.feed_request(&actual.request));

@@ -311,7 +311,8 @@ impl SovereignCallbackClient {
         generation: &str,
         request: &ServerRequest,
     ) -> Result<bool, SovereignCallbackError> {
-        self.dispatch_inner(generation, request, true).await
+        self.dispatch_inner(generation, request, /*execute*/ true)
+            .await
     }
 
     pub(crate) async fn decline_execution(
@@ -319,7 +320,8 @@ impl SovereignCallbackClient {
         generation: &str,
         request: &ServerRequest,
     ) -> Result<bool, SovereignCallbackError> {
-        self.dispatch_inner(generation, request, false).await
+        self.dispatch_inner(generation, request, /*execute*/ false)
+            .await
     }
 
     async fn dispatch_inner(
@@ -397,7 +399,7 @@ impl SovereignCallbackClient {
         if !self.connected {
             if self.journal.is_none() {
                 call.outbox = Some(cleanup_response(
-                    false,
+                    /*success*/ false,
                     "read_head disconnected before execution",
                 ));
             }
@@ -427,7 +429,7 @@ impl SovereignCallbackClient {
             }
             Some(DynamicToolCleanupStatus::Cancelling) => {
                 call.outbox = Some(cleanup_response(
-                    false,
+                    /*success*/ false,
                     "read_head cancelled before execution",
                 ));
                 call.state = CallbackState::AckPending;
@@ -443,7 +445,7 @@ impl SovereignCallbackClient {
                 // delivery. An uncertain admission can never start work later.
                 if self.journal.is_none() {
                     call.outbox = Some(cleanup_response(
-                        false,
+                        /*success*/ false,
                         "read_head admission remained unconfirmed; no operation was started",
                     ));
                 }
@@ -453,7 +455,7 @@ impl SovereignCallbackClient {
                 if at_active_limit || !execute || !execution_permitted =>
             {
                 call.outbox = Some(cleanup_response(
-                    false,
+                    /*success*/ false,
                     "read_head execution not admitted; no operation was started",
                 ));
                 call.state = CallbackState::AckPending;
@@ -541,7 +543,10 @@ impl SovereignCallbackClient {
                 match worker.await {
                     Ok(Some(mut response)) => {
                         if call.cancellation_requested {
-                            response = cleanup_response(false, "read_head cancelled after cleanup");
+                            response = cleanup_response(
+                                /*success*/ false,
+                                "read_head cancelled after cleanup",
+                            );
                         }
                         call.outbox = Some(response);
                         call.state = CallbackState::AckPending;
@@ -793,7 +798,7 @@ async fn execute_read_head(
 ) -> Option<DynamicToolCallResponse> {
     if *cancel.borrow() {
         return Some(cleanup_response(
-            false,
+            /*success*/ false,
             "read_head cancelled before execution",
         ));
     }
@@ -804,7 +809,7 @@ async fn execute_read_head(
     }
     if *cancel.borrow() {
         return Some(cleanup_response(
-            false,
+            /*success*/ false,
             "read_head cancelled before execution",
         ));
     }
@@ -819,7 +824,7 @@ async fn execute_read_head(
     ]);
     if configure_pinned_repository(&mut command, &root).is_err() {
         return Some(cleanup_response(
-            false,
+            /*success*/ false,
             "read_head repository pin unavailable",
         ));
     }
@@ -845,14 +850,17 @@ async fn execute_read_head(
             .is_some_and(|permit| !permit.as_ref().is_ok_and(|permitted| **permitted))
         {
             return Some(cleanup_response(
-                false,
+                /*success*/ false,
                 "read_head execution admission revoked",
             ));
         }
         command.spawn()
     };
     let Ok(mut child) = child else {
-        return Some(cleanup_response(false, "read_head could not start"));
+        return Some(cleanup_response(
+            /*success*/ false,
+            "read_head could not start",
+        ));
     };
     let mut observed = Observation {
         process_id: child.id(),
@@ -902,7 +910,10 @@ async fn execute_read_head(
         gate.notified().await;
     }
     if cancelled || *cancel.borrow() {
-        return Some(cleanup_response(false, "read_head cancelled after cleanup"));
+        return Some(cleanup_response(
+            /*success*/ false,
+            "read_head cancelled after cleanup",
+        ));
     }
     let successful = status.is_ok_and(|status| status.success());
     let head = std::str::from_utf8(&output)
@@ -916,11 +927,11 @@ async fn execute_read_head(
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     }) {
         Some(head) => Some(cleanup_response(
-            true,
+            /*success*/ true,
             serde_json::json!({"head": head}).to_string(),
         )),
         None => Some(cleanup_response(
-            false,
+            /*success*/ false,
             "read_head did not return a bounded commit identity",
         )),
     }
@@ -1033,9 +1044,9 @@ mod tests {
             owner.root.clone(),
             cancel_rx,
             observation_tx,
-            None,
-            None,
-            None,
+            /*execution_guard*/ None,
+            /*completion_gate*/ None,
+            /*spawn_gate*/ None,
         )
         .await
         .expect("cleanup confirmed");
@@ -1087,9 +1098,9 @@ mod tests {
             owner.root.clone(),
             cancel_rx,
             observation_tx,
-            None,
-            None,
-            None,
+            /*execution_guard*/ None,
+            /*completion_gate*/ None,
+            /*spawn_gate*/ None,
         ));
         tokio::time::timeout(
             Duration::from_secs(2),
@@ -1368,13 +1379,13 @@ mod tests {
         });
         assert!(
             owner
-                .dispatch("server-generation", &callback_number(1))
+                .dispatch("server-generation", &callback_number(/*index*/ 1))
                 .await
                 .expect("settled identity")
         );
         assert_eq!(
             owner
-                .dispatch("server-generation", &callback_number(2))
+                .dispatch("server-generation", &callback_number(/*index*/ 2))
                 .await,
             Err(SovereignCallbackError::ServerStateUnconfirmed)
         );
@@ -1429,7 +1440,7 @@ mod tests {
         );
         assert_eq!(
             owner
-                .dispatch("server-generation", &callback_number(0))
+                .dispatch("server-generation", &callback_number(/*index*/ 0))
                 .await,
             Err(SovereignCallbackError::Replay)
         );
@@ -1463,7 +1474,7 @@ mod tests {
         }
         assert!(
             owner
-                .dispatch("server-generation", &callback_number(64))
+                .dispatch("server-generation", &callback_number(/*index*/ 64))
                 .await
                 .expect("overflow identity retained")
         );
@@ -1536,8 +1547,8 @@ mod tests {
             owner.root.clone(),
             cancel_rx,
             observation_tx,
-            None,
-            None,
+            /*execution_guard*/ None,
+            /*completion_gate*/ None,
             Some(gate.clone()),
         ));
         tokio::time::timeout(Duration::from_secs(2), gate.entered.notified())

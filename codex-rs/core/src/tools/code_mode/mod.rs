@@ -624,7 +624,7 @@ pub(crate) async fn sovereign_nested_dispatch_for_test(
     let mut results = Vec::new();
     for invocation in invocations {
         let cell_id = invocation.cell_id.clone();
-        broker.mark_cell_ready_for_dispatch(&cell_id, None);
+        broker.mark_cell_ready_for_dispatch(&cell_id, /*originating_call*/ None);
         let token = CancellationToken::new();
         let result = tokio::time::timeout(
             Duration::from_secs(5),

@@ -76,7 +76,9 @@ enabled = false
             .build()
             .await?,
     );
-    let auth = AuthManager::shared_from_config(config.as_ref(), false).await?;
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
     let state_db = codex_state::StateRuntime::init(
         config.sqlite_config().clone(),
         "offline_policy_fixture".into(),
@@ -105,10 +107,10 @@ enabled = false
     let boundary = Arc::new(Mutex::new(None::<serde_json::Value>));
     let mut evidence = json!({"nonce":nonce,"detached_grandchild":detached,"scope":"actual V8 admitted callback; synthetic external callback implementation; no inference", "events":[]});
     let result: Result<()> = async {
-        let _: InitializeResponse = request(&processor, &mut outgoing, connection_id, &session, 1, "initialize",
+        let _: InitializeResponse = request(&processor, &mut outgoing, connection_id, &session, /*id*/ 1, "initialize",
             json!({"clientInfo":{"name":"offline-callback-regression","version":"1"},"capabilities":{"experimentalApi":true}})).await?;
         processor.connection_initialized(connection_id, session.request_attestation()).await;
-        let started: ThreadStartResponse = request(&processor, &mut outgoing, connection_id, &session, 2, "thread/start",
+        let started: ThreadStartResponse = request(&processor, &mut outgoing, connection_id, &session, /*id*/ 2, "thread/start",
             json!({"cwd":OWNER_CWD,"model":"gpt-5.6-terra","permissions":"wops-codex-ops-read","ephemeral":false})).await?;
         let thread_id = ThreadId::from_string(&started.thread.id)?;
         let thread = processor.thread_processor.thread_manager.get_thread(thread_id).await?;
@@ -170,11 +172,11 @@ enabled = false
                         "cannot acknowledge a live or unreaped callback");
                     acknowledged_cleanup = Some(cleanup);
                     let call = call_id.as_str().context("call id string")?;
-                    anyhow::ensure!(!thread.resolve_dynamic_tool_cleanup("wrong-turn", call, true).await,
+                    anyhow::ensure!(!thread.resolve_dynamic_tool_cleanup("wrong-turn", call, /*cleanup_complete*/ true).await,
                         "wrong turn acknowledged callback");
-                    anyhow::ensure!(!thread.resolve_dynamic_tool_cleanup(&probe.turn_id, "wrong-call", true).await,
+                    anyhow::ensure!(!thread.resolve_dynamic_tool_cleanup(&probe.turn_id, "wrong-call", /*cleanup_complete*/ true).await,
                         "wrong call acknowledged callback");
-                    anyhow::ensure!(!thread.resolve_dynamic_tool_cleanup(&probe.turn_id, call, false).await,
+                    anyhow::ensure!(!thread.resolve_dynamic_tool_cleanup(&probe.turn_id, call, /*cleanup_complete*/ false).await,
                         "missing acknowledgement released cleanup");
                     // Real elapsed time exceeds the old graceful-abort timeout.
                     // Neither internal teardown nor public completion may occur.
@@ -268,11 +270,11 @@ enabled = false
 
 #[tokio::test]
 async fn sovereign_callback_cancellation_reaps_before_turn_teardown() -> Result<()> {
-    run_callback_regression(false).await
+    run_callback_regression(/*detached*/ false).await
 }
 
 #[tokio::test]
 async fn sovereign_callback_cancellation_reaps_setsid_grandchild_before_turn_teardown() -> Result<()>
 {
-    run_callback_regression(true).await
+    run_callback_regression(/*detached*/ true).await
 }

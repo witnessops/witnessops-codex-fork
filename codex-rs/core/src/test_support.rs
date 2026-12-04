@@ -1031,7 +1031,7 @@ pub async fn sovereign_finish_cancellation_for_test(
                 yield_time_ms: 0,
                 max_output_tokens: None,
             },
-            None,
+            /*preempt*/ None,
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -1089,7 +1089,7 @@ pub async fn sovereign_replay_cancelled_cell_for_test(
                             yield_time_ms: 0,
                             max_output_tokens: None,
                         },
-                        None,
+                        /*preempt*/ None,
                     )
                     .await
             }
@@ -1112,7 +1112,7 @@ pub async fn sovereign_replay_cancelled_cell_for_test(
                         yield_time_ms: 0,
                         max_output_tokens: None,
                     },
-                    None,
+                    /*preempt*/ None,
                 )
                 .await
                 .map_err(anyhow::Error::msg)?;

@@ -242,7 +242,7 @@ pub(super) async fn build_test_processor(
     Arc<MessageProcessor>,
     mpsc::Receiver<crate::outgoing_message::OutgoingEnvelope>,
 ) {
-    build_test_processor_with_state_db(config, auth_manager, None).await
+    build_test_processor_with_state_db(config, auth_manager, /*state_db*/ None).await
 }
 
 pub(super) async fn build_test_processor_with_state_db(
@@ -253,7 +253,13 @@ pub(super) async fn build_test_processor_with_state_db(
     Arc<MessageProcessor>,
     mpsc::Receiver<crate::outgoing_message::OutgoingEnvelope>,
 ) {
-    build_test_processor_with_state_db_and_code_mode(config, auth_manager, state_db, None).await
+    build_test_processor_with_state_db_and_code_mode(
+        config,
+        auth_manager,
+        state_db,
+        /*code_mode_session_provider*/ None,
+    )
+    .await
 }
 
 pub(super) async fn build_test_processor_with_state_db_and_code_mode(
@@ -300,7 +306,7 @@ pub(super) async fn build_test_processor_with_state_db_code_mode_and_owner_mode(
             arg0_paths.codex_linux_sandbox_exe.clone(),
         )
         .expect("absolute isolated runtime paths");
-        EnvironmentManager::create_for_tests_with_local(None, runtime).await
+        EnvironmentManager::create_for_tests_with_local(/*exec_server_url*/ None, runtime).await
     } else {
         EnvironmentManager::default_for_tests()
     };

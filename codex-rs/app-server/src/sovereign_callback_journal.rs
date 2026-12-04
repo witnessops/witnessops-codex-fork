@@ -86,8 +86,8 @@ fn journal_path(_: &Path, _: bool) -> io::Result<std::path::PathBuf> {
 
 impl CallbackJournal {
     pub async fn open(home: &Path) -> io::Result<Self> {
-        let db = journal_path(home, true)?;
-        let pool = codex_state::SqliteConfig::open_callback_journal(&db, true)
+        let db = journal_path(home, /*create*/ true)?;
+        let pool = codex_state::SqliteConfig::open_callback_journal(&db, /*create*/ true)
             .await
             .map_err(|_| held())?;
         sqlx::query(
@@ -119,8 +119,8 @@ impl CallbackJournal {
     /// Attach the native owner to the journal already initialized by its local
     /// server. A different Codex home or an older server must fail before execution.
     pub async fn open_for_owner(home: &Path) -> io::Result<Self> {
-        let db = journal_path(home, false)?;
-        let pool = codex_state::SqliteConfig::open_callback_journal(&db, false)
+        let db = journal_path(home, /*create*/ false)?;
+        let pool = codex_state::SqliteConfig::open_callback_journal(&db, /*create*/ false)
             .await
             .map_err(|_| held())?;
         sqlx::query("SELECT generation, request, digest, state, response FROM callback_v1 LIMIT 0")
@@ -337,10 +337,12 @@ impl CallbackJournal {
 }
 
 async fn inspection_pool(home: &Path) -> io::Result<SqlitePool> {
-    let db = journal_path(home, false)?;
+    let db = journal_path(home, /*create*/ false)?;
     let absolute_home = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(home)?;
-    let config =
-        codex_state::SqliteConfig::from_sqlite_home_with_nfs_enforcement(absolute_home, false);
+    let config = codex_state::SqliteConfig::from_sqlite_home_with_nfs_enforcement(
+        absolute_home,
+        /*enforce_delete_on_nfs*/ false,
+    );
     config
         .open_read_only_pool(&db, Some(std::time::Duration::from_secs(3)))
         .await
