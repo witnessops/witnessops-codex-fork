@@ -152,6 +152,7 @@ mod request_processors;
 mod request_serialization;
 mod server_request_error;
 mod skills_watcher;
+pub mod sovereign_callback_journal;
 mod startup_warnings;
 mod thread_sample;
 mod thread_state;
@@ -497,6 +498,19 @@ pub enum DynamicToolOwnerMode {
     SovereignReadHead,
 }
 
+async fn open_callback_journal(
+    mode: DynamicToolOwnerMode,
+    home: &std::path::Path,
+) -> IoResult<Option<sovereign_callback_journal::CallbackJournal>> {
+    if mode == DynamicToolOwnerMode::SovereignReadHead {
+        Ok(Some(
+            sovereign_callback_journal::CallbackJournal::open(home).await?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppServerRuntimeOptions {
     /// Immutable host admission; project configuration and RPCs cannot enable it.
@@ -765,10 +779,16 @@ pub async fn run_main_with_transport_options(
         &config,
         runtime_auth_slot.clone(),
     );
-    let outgoing_message_sender = Arc::new(OutgoingMessageSender::new(
-        outgoing_tx,
-        analytics_events_client.clone(),
-    ));
+    let journal = open_callback_journal(
+        runtime_options.dynamic_tool_owner_mode,
+        codex_home.as_path(),
+    )
+    .await?;
+    let outgoing_message_sender = Arc::new(
+        OutgoingMessageSender::new(outgoing_tx, analytics_events_client.clone())
+            .with_callback_journal(journal),
+    );
+    outgoing_message_sender.start_callback_reconciliation();
     let feedback = CodexFeedback::new();
 
     // Install a simple subscriber so `tracing` output is visible. Users can
@@ -1606,7 +1626,7 @@ fn test_user_config_file_from_env() -> Option<std::path::PathBuf> {
 }
 
 fn loader_overrides_with_test_user_config_file(
-    mut loader_overrides: LoaderOverrides,
+    loader_overrides: LoaderOverrides,
     test_user_config_file: Option<std::path::PathBuf>,
 ) -> IoResult<LoaderOverrides> {
     #[cfg(debug_assertions)]
@@ -1621,7 +1641,10 @@ fn loader_overrides_with_test_user_config_file(
             path = %path.as_path().display(),
             "using debug-only app-server test user config file"
         );
-        loader_overrides.user_config_path = Some(path);
+        return Ok(LoaderOverrides {
+            user_config_path: Some(path),
+            ..loader_overrides
+        });
     }
 
     #[cfg(not(debug_assertions))]

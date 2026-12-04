@@ -545,6 +545,8 @@ async fn start_uninitialized(
     let thread_permissions_reader = ThreadPermissionsReader::default();
     let thread_manager = Arc::clone(&thread_permissions_reader.thread_manager);
 
+    let journal =
+        crate::open_callback_journal(owner_mode, args.config.codex_home.as_path()).await?;
     let runtime_handle = tokio::spawn(async move {
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<OutgoingEnvelope>(channel_capacity);
         let runtime_auth_slot = args
@@ -562,8 +564,10 @@ async fn start_uninitialized(
         let (process_reply_tx, mut process_reply_rx) = mpsc::channel(channel_capacity);
         let outgoing_message_sender = Arc::new(
             OutgoingMessageSender::new(outgoing_tx, analytics_events_client.clone())
-                .with_process_reply_sender(process_reply_tx),
+                .with_process_reply_sender(process_reply_tx)
+                .with_callback_journal(journal),
         );
+        outgoing_message_sender.start_callback_reconciliation();
 
         let log_write_warning = crate::log_write_warning::LogWriteWarningReporter::new(
             args.feedback.clone(),

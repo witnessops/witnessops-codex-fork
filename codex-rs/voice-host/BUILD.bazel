@@ -7,6 +7,8 @@ codex_rust_crate(
         "@llvm//constraints/windows/abi:msvc": "//third_party/voice:native_runtime",
         "//conditions:default": None,
     }),
+    # Bazel supplies the helper's relative runpath via the native voice link inputs.
+    build_script_enabled = False,
     crate_name = "codex_voice_host",
     crate_srcs = [],
     unit_test_args = ["--test-threads=1"],

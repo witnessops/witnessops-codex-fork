@@ -101,9 +101,14 @@ lifetime. The adapter admits at most 64 active workers; excess already-issued
 requests receive a retained no-execution cleanup result. It shares the server's
 16,384-record retention bound. Capabilities must not be logged or published.
 
-Recovery is in memory and requires the original server and retained client
-owner. Process-crash recovery and durable outboxes are not implemented. The
-adapter is exported for explicit embedding and is wired into CLI exec and TUI
+The native foreground owner uses a private SQLite journal in its local Codex home.
+The original server can finish cleanup from a committed receipt after losing its
+client. A replacement server preserves unresolved attempts and never routes an old
+result to a new turn. Direct embedders using `SovereignCallbackClient::new` must
+attach the matching local server journal using `with_recovery_journal` to get
+the same process recovery behavior. See [callback cleanup](../../docs/sovereign-callback-cleanup.md).
+
+The adapter is exported for explicit embedding and is wired into CLI exec and TUI
 startup only when `--sovereign-read-head` is explicitly selected. Ordinary
 exec sessions use the configured transport. Owner-mode exec uses the embedded
 server. The owner-mode TUI can use the embedded server or an explicit local

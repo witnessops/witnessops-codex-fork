@@ -3897,8 +3897,10 @@ impl Session {
     }
 
     pub async fn notify_dynamic_tool_response(&self, call_id: &str, response: DynamicToolResponse) {
-        self.notify_dynamic_tool_response_for_turn(None, call_id, response, false)
-            .await;
+        self.notify_dynamic_tool_response_for_turn(
+            /*expected_turn_id*/ None, call_id, response, /*cleanup_complete*/ false,
+        )
+        .await;
     }
 
     #[expect(

@@ -337,6 +337,8 @@ use_repo(rules_rust_bindgen, "rules_rust_bindgen")
 
 register_toolchains("@rules_rust_bindgen//:all")
 
+register_toolchains("//:linux_x86_64_musl_tests_on_gnu_host_toolchain")
+
 # Generate Rust protobuf/gRPC libraries against the workspace's prost/tonic
 # versions instead of the versions bundled with rules_rs's default toolchain.
 register_toolchains("//bazel/toolchains/prost:toolchain")

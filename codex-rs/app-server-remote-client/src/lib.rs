@@ -5,11 +5,13 @@ mod remote;
 mod remote_websocket;
 mod websocket_compression;
 
+pub use remote::RemoteAppServerClient;
 pub use remote::RemoteAppServerConnectArgs;
 pub use remote::RemoteAppServerEndpoint;
 pub use remote::RemoteAppServerRequestHandle;
+pub use remote::RemoteObserver;
+pub use remote::ResponseObserver;
 pub use remote::websocket_url_supports_auth_token;
-pub use remote::{RemoteAppServerClient, RemoteObserver, ResponseObserver};
 pub use websocket_compression::CompressionConnection;
 pub use websocket_compression::WEBSOCKET_COMPRESSION_HEADER;
 pub use websocket_compression::WebSocketCompression;

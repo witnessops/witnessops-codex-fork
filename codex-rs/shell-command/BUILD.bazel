@@ -7,4 +7,6 @@ codex_rust_crate(
         "src/command_safety/powershell_parser.ps1",
     ],
     crate_name = "codex_shell_command",
+    # Windows CI runs the PowerShell parser cases on one test thread.
+    unit_test_timeout = "long",
 )

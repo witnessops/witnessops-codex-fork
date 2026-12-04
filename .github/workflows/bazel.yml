@@ -24,7 +24,7 @@ jobs:
     # PRs use the sharded Windows cross-compiled test jobs below. Post-merge
     # pushes to main also run the native Windows test job for broader Windows
     # signal without putting PR latency back on the critical path.
-    timeout-minutes: 120
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && matrix.fork_timeout_minutes || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,12 +32,14 @@ jobs:
           # macOS
           - os: macos-15
             target: aarch64-apple-darwin
-          - os: macos-15
+          - os: macos-15-intel
             target: x86_64-apple-darwin
+            fork_timeout_minutes: 360
 
           # Linux
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
+            fork_timeout_minutes: 300
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-musl
           # 2026-02-27 Bazel tests have been flaky on arm in CI.
@@ -85,8 +87,15 @@ jobs:
           echo "CODEX_COMPAT_RELEASES=$releases" >> "$GITHUB_ENV"
 
       - name: bazel test //...
+        env:
+          TARGET_TRIPLE: ${{ matrix.target }}
         shell: bash
         run: |
+          target_platform="@rules_rs//rs/platforms:${TARGET_TRIPLE}"
+          if [[ "${TARGET_TRIPLE}" == x86_64-unknown-linux-gnu ]]; then
+            # The native GNU voice toolchain requires the fork's glibc 2.28 platform.
+            target_platform=//:local_linux
+          fi
           bazel_targets=(
             //...
             # Keep standalone V8 library targets out of the ordinary Bazel CI
@@ -101,6 +110,7 @@ jobs:
           )
           bazel_test_args=(
             test
+            "--platforms=${target_platform}"
             --test_tag_filters=-argument-comment-lint
             --test_verbose_timeout_warnings
             --build_metadata=COMMIT_SHA=${GITHUB_SHA}
@@ -341,7 +351,7 @@ jobs:
   clippy:
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && matrix.target == 'x86_64-unknown-linux-gnu' && 240 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -442,7 +452,7 @@ jobs:
   verify-release-build:
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && matrix.target == 'x86_64-unknown-linux-gnu' && 240 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -492,11 +502,6 @@ jobs:
           # build to get that signal, so keep Bazel in `fastbuild` and disable
           # Rust debug assertions explicitly.
           bazel_wrapper_args=()
-          if [[ "${RUNNER_OS}" == "Windows" ]]; then
-            # Use the same native host toolchain as the Windows test shards.
-            bazel_wrapper_args+=(--windows-cross-compile)
-          fi
-
           bazel_build_args=(
             --compilation_mode=fastbuild
             --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=no
@@ -505,6 +510,15 @@ jobs:
             --build_metadata=TAG_job=verify-release-build
             --build_metadata=TAG_rust_debug_assertions=off
           )
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            # Verify release-only code with the native host toolchain and omit
+            # GNU-LLVM target line tables from these disposable CI binaries.
+            bazel_wrapper_args+=(--windows-cross-compile)
+            bazel_build_args+=(
+              --@rules_rust//rust/settings:extra_rustc_flag=-Cdebuginfo=0
+              --@rules_rust//rust/settings:extra_rustc_flag=-Cstrip=debuginfo
+            )
+          fi
 
           bazel_target_lines="$(bash ./scripts/list-bazel-release-targets.sh)"
           bazel_targets=()
@@ -556,3 +570,26 @@ jobs:
       - name: Check for a clean worktree
         if: always() && !cancelled()
         uses: ./.github/actions/check-clean-worktree
+
+  pr-results:
+    name: Bazel PR results
+    if: always() && github.event_name == 'pull_request'
+    needs:
+      - test
+      - test-windows-shard
+      - test-windows
+      - clippy
+      - verify-release-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Require each PR job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/check_ci_results.py test test-windows-shard test-windows clippy verify-release-build

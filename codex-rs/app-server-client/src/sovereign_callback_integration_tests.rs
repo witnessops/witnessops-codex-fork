@@ -31,6 +31,7 @@ use core_test_support::load_default_config_for_test;
 use core_test_support::responses;
 use futures::FutureExt;
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -58,7 +59,7 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn start(call_id: &str) -> Result<Self> {
-        Self::start_inner(call_id, None).await
+        Self::start_inner(call_id, /*history_mode*/ None).await
     }
 
     pub(super) async fn start_persisted(
@@ -85,7 +86,9 @@ impl Fixture {
             create_final_assistant_message_sse_response("Synthetic callback finished")?,
         ])
         .await;
-        let codex_home = TempDir::new()?;
+        let codex_home = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()?;
         let repo = TempDir::new()?;
         // A minimal local Git fixture is enough for rev-parse. No git worktree
         // command, commit, credential helper, hook or network access is involved.
@@ -633,7 +636,7 @@ pub(super) fn lose_first_ack_receipt(
             );
             let result = real.request(*request).await;
             if acknowledgement
-                && result.as_ref().is_ok_and(|inner| inner.is_ok())
+                && result.as_ref().is_ok_and(Result::is_ok)
                 && !observed.swap(true, Ordering::SeqCst)
             {
                 let _ = response_tx.send(Err(IoError::new(

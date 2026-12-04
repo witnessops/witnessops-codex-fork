@@ -9,12 +9,18 @@ for a required fan-in job, only an explicit success is safe to accept.
 
 import json
 import os
+import sys
 
 
 def main() -> None:
     # Keep result policy in one script so blocking-ci and postmerge-ci cannot
     # drift in how they interpret dependency conclusions.
     needs = json.loads(os.environ["NEEDS"])
+    if not needs or not isinstance(needs, dict):
+        raise SystemExit("Missing CI dependency results")
+    missing = sorted(set(sys.argv[1:]) - needs.keys())
+    if missing:
+        raise SystemExit(f"Missing CI dependency results: {', '.join(missing)}")
     failures = sorted(
         (name, dependency["result"])
         for name, dependency in needs.items()

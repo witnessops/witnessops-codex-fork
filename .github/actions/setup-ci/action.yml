@@ -11,12 +11,32 @@ outputs:
 runs:
   using: composite
   steps:
-    # Keep Windows build paths short on the existing disposable runner disk.
-    # Standard hosted runners do not need Dev Drive provisioning for this fork.
     - name: Configure CI build root (Windows)
       if: runner.os == 'Windows'
       shell: pwsh
-      run: '"CI_BUILD_ROOT=$env:SystemDrive/ci" >> $env:GITHUB_ENV'
+      run: |
+        $letters = @($env:SystemDrive.TrimEnd(':'), (Get-Item $env:RUNNER_TEMP).PSDrive.Name) | Select-Object -Unique
+        $volumes = @(Get-Volume -DriveLetter $letters | Sort-Object SizeRemaining -Descending)
+        $volumes | Format-Table DriveLetter, FileSystem, SizeRemaining, Size
+        $buildVolume = $volumes[0]
+        $buildRoot = "$($buildVolume.DriveLetter):/ci"
+        New-Item -ItemType Directory -Force -ErrorAction Stop -Path $buildRoot | Out-Null
+        if ($buildVolume.FileSystem -eq 'NTFS') {
+          # New Bazel artifacts inherit compression on this disposable directory.
+          try {
+            compact.exe /c /q (Convert-Path $buildRoot)
+            if ($LASTEXITCODE -ne 0) { throw "compact.exe exited with $LASTEXITCODE" }
+          } catch {
+            Write-Warning "Continuing without NTFS compression on ${buildRoot}: $_"
+            $global:LASTEXITCODE = 0
+          }
+        }
+        "CI_BUILD_ROOT=$buildRoot" >> $env:GITHUB_ENV
+        # Keep downloaded archives off the build volume when a second runner
+        # volume has space for them. Extracted repositories stay beside Bazel.
+        if ($volumes.Count -gt 1 -and $volumes[1].SizeRemaining -ge 4GB) {
+          "CI_DOWNLOAD_ROOT=$($volumes[1].DriveLetter):/ci" >> $env:GITHUB_ENV
+        }
 
     - name: Enable segment heap (Windows)
       if: runner.os == 'Windows'
@@ -48,7 +68,7 @@ runs:
         # confuse test MANIFEST handling.
         bazel_output_base="$CI_BUILD_ROOT/o"
         bazel_output_user_root="$CI_BUILD_ROOT/b"
-        bazel_repository_cache="$CI_BUILD_ROOT/bazel-repository-cache"
+        bazel_repository_cache="${CI_DOWNLOAD_ROOT:-$CI_BUILD_ROOT}/bazel-repository-cache"
         bazel_repo_contents_cache="$CI_BUILD_ROOT/bazel-repo-contents-cache-$GITHUB_RUN_ID-$GITHUB_JOB"
         cargo_target_dir="$CI_BUILD_ROOT/cargo-target"
         tmp="$CI_BUILD_ROOT/tmp"

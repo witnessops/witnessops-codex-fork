@@ -100,7 +100,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@e081816240890017053eacbb1bdf337761dc5582 # 1.95.0
+        uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
 
       - name: Test Hickory compatibility and malformed SVCB handling
         run: cargo test --locked -p codex-network-proxy --test dns_compatibility
@@ -112,8 +112,7 @@ jobs:
         if: always() && !cancelled()
         uses: ./.github/actions/check-clean-worktree
 
-  # One cold-build capacity check for recovery; this does not replace the held
-  # cross-platform Bazel, Rust CI or SDK families in blocking-ci.yml.
+  # The Linux recovery build records cold-runner capacity alongside the required families.
   recovery-linux-build:
     name: Recovery Linux GNU build and tests
     if: github.repository == 'witnessops/witnessops-codex-fork' && github.event_name == 'pull_request'
@@ -138,6 +137,14 @@ jobs:
           uname -a
           nproc
           free -h
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
+      - name: Reclaim hosted runner disk space for the cold Bazel build
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -euo pipefail
+          # The Linux GNU workspace does not use these preinstalled SDKs.
+          sudo rm -rf -- /usr/local/lib/android/sdk /usr/share/dotnet/sdk /usr/local/.ghcup/ghc
           df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
 
       - name: Prepare Bazel CI
@@ -168,7 +175,7 @@ jobs:
         run: |
           set -euo pipefail
           # Match the ordinary Linux test scope. V8 consumers remain included;
-          # the separate argument-comment-lint and standalone V8 jobs stay held.
+          # argument-comment-lint and the standalone V8 canary have separate workflows.
           ./.github/scripts/run-bazel-ci.sh \
             --print-failed-action-summary \
             --print-failed-test-logs \
@@ -206,3 +213,24 @@ jobs:
       - name: Check for a clean worktree
         if: always() && !cancelled()
         uses: ./.github/actions/check-clean-worktree
+
+  pr-results:
+    name: Fork repository PR results
+    if: always() && github.event_name == 'pull_request' && github.repository == 'witnessops/witnessops-codex-fork'
+    needs:
+      - build-test
+      - dns-sqlite-compatibility
+      - recovery-linux-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Require each PR job to succeed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/check_ci_results.py build-test dns-sqlite-compatibility recovery-linux-build

@@ -8,5 +8,7 @@ prompt.md
 
 /codex-rs/skills/src/assets/samples/create-statusline/references/statusline.d.ts
 
-# Preserve upstream text in the DNS compatibility bridge.
+# Preserve upstream text in the pinned dependency sources.
+/third_party/curve25519-dalek/
 /third_party/rama-dns/
+/third_party/rmcp/

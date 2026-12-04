@@ -261,6 +261,7 @@ enum ClientCommand {
 /// callers aligned with app-server behavior while still avoiding a process
 /// boundary.
 pub struct InProcessAppServerClient {
+    codex_home: std::path::PathBuf,
     sovereign: sovereign_supervisor::SovereignSlot,
     sovereign_read_head: bool,
     command_tx: mpsc::Sender<ClientCommand>,
@@ -313,6 +314,7 @@ impl InProcessAppServerClient {
         mode: codex_app_server::DynamicToolOwnerMode,
     ) -> IoResult<Self> {
         let channel_capacity = args.channel_capacity.max(1);
+        let codex_home = args.config.codex_home.to_path_buf();
         let sovereign_read_head = mode == codex_app_server::DynamicToolOwnerMode::SovereignReadHead;
         let mut handle = codex_app_server::in_process::start_with_owner_mode(
             args.into_runtime_start_args(),
@@ -452,6 +454,7 @@ impl InProcessAppServerClient {
         });
 
         Ok(Self {
+            codex_home,
             sovereign,
             sovereign_read_head,
             command_tx,
@@ -471,11 +474,14 @@ impl InProcessAppServerClient {
             codex_app_server::DynamicToolOwnerMode::SovereignReadHead,
         )
         .await?;
-        let owner = match SovereignCallbackSupervisor::start(
+        let owner = match SovereignCallbackSupervisor::start_durable(
             AppServerRequestHandle::InProcess(client.request_handle()),
             root,
             "embedded".into(),
-        ) {
+            &client.codex_home,
+        )
+        .await
+        {
             Ok(owner) => owner,
             Err(error) => {
                 let _ = client.shutdown().await;
@@ -627,6 +633,7 @@ impl InProcessAppServerClient {
 
     async fn shutdown_transport(self) -> IoResult<()> {
         let Self {
+            codex_home: _,
             sovereign: _sovereign,
             sovereign_read_head: _,
             command_tx,
@@ -835,11 +842,13 @@ impl AppServerClient {
                 if client.sovereign_callback_supervisor().is_some() {
                     return Ok(());
                 }
-                let owner = SovereignCallbackSupervisor::start(
+                let owner = SovereignCallbackSupervisor::start_durable(
                     AppServerRequestHandle::InProcess(client.request_handle()),
                     root,
                     "embedded".into(),
-                )?;
+                    &client.codex_home,
+                )
+                .await?;
                 sovereign_supervisor::install(&client.sovereign, owner)
             }
             _ => Err(IoError::other(
@@ -2263,6 +2272,7 @@ mod tests {
         drop(event_tx);
 
         let mut client = InProcessAppServerClient {
+            codex_home: Default::default(),
             sovereign: sovereign_supervisor::slot(),
             sovereign_read_head: false,
             command_tx,
@@ -2374,6 +2384,7 @@ mod tests {
             let _ = response_tx.send(Ok(()));
         });
         let client = InProcessAppServerClient {
+            codex_home: Default::default(),
             sovereign: sovereign_supervisor::slot(),
             sovereign_read_head: false,
             command_tx,

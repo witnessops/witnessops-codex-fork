@@ -263,6 +263,16 @@ struct DebugCommand {
 
 #[derive(Debug, clap::Subcommand)]
 enum DebugSubcommand {
+    /// List recent callbacks on a local Sovereign thread, or read one cleanup record.
+    SovereignCallbackStatus {
+        #[arg(long)]
+        thread: String,
+        #[arg(long, requires = "call")]
+        turn: Option<String>,
+        #[arg(long, requires = "turn")]
+        call: Option<String>,
+    },
+
     /// Render the raw model catalog as JSON.
     Models(DebugModelsCommand),
 
@@ -1898,6 +1908,23 @@ async fn dispatch_cli(
             }
         }
         Some(Subcommand::Debug(DebugCommand { subcommand })) => match subcommand {
+            DebugSubcommand::SovereignCallbackStatus { thread, turn, call } => {
+                reject_remote_mode_for_subcommand(
+                    root_remote.as_deref(),
+                    root_remote_auth_token_env.as_deref(),
+                    "debug sovereign-callback-status",
+                )?;
+                use codex_app_server::sovereign_callback_journal::CallbackJournal;
+                let home = find_codex_home()?;
+                if let Some((turn, call)) = turn.zip(call) {
+                    let report =
+                        CallbackJournal::inspect(home.as_path(), &thread, &turn, &call).await?;
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    let attempts = CallbackJournal::list_thread(home.as_path(), &thread).await?;
+                    println!("{}", serde_json::to_string_pretty(&attempts)?);
+                }
+            }
             DebugSubcommand::Models(cmd) => {
                 reject_remote_mode_for_subcommand(
                     root_remote.as_deref(),

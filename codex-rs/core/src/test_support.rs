@@ -475,7 +475,10 @@ pub async fn sovereign_dispatch_refusals_for_test(
                 arguments: input.to_string(),
             },
             CodeModeToolKind::Freeform => ToolPayload::Custom {
-                input: input.as_str().unwrap().to_string(),
+                input: input
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("freeform fixture input must be a string"))?
+                    .to_string(),
             },
         };
         let call = ToolCall {
@@ -678,7 +681,10 @@ text("SOVEREIGN_V8_RESULT " + JSON.stringify({nonce, arithmetic:6*7,
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("V8 observations missing"))?;
     anyhow::ensure!(requests.len() == 8, "V8 refusal count mismatch");
-    for (request, expected) in requests.iter().zip(cases.as_array().unwrap()) {
+    let expected_cases = cases
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("V8 fixture cases must be an array"))?;
+    for (request, expected) in requests.iter().zip(expected_cases) {
         anyhow::ensure!(
             request["name"] == expected["name"]
                 && request["refused"] == true
@@ -772,7 +778,14 @@ impl crate::tasks::SessionTask for SovereignCancellationTask {
         session
             .emit_turn_started(&ctx, crate::state::TaskKind::Regular)
             .await;
-        if let Some(ready) = self.ready.lock().unwrap().take() {
+        let ready = self
+            .ready
+            .lock()
+            .map_err(|_| {
+                codex_protocol::error::CodexErr::Fatal("fixture readiness lock poisoned".into())
+            })?
+            .take();
+        if let Some(ready) = ready {
             let _ = ready.send(());
         }
         cancellation_token.cancelled().await;
@@ -1018,7 +1031,7 @@ pub async fn sovereign_finish_cancellation_for_test(
                 yield_time_ms: 0,
                 max_output_tokens: None,
             },
-            None,
+            /*preempt*/ None,
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -1076,7 +1089,7 @@ pub async fn sovereign_replay_cancelled_cell_for_test(
                             yield_time_ms: 0,
                             max_output_tokens: None,
                         },
-                        None,
+                        /*preempt*/ None,
                     )
                     .await
             }
@@ -1099,7 +1112,7 @@ pub async fn sovereign_replay_cancelled_cell_for_test(
                         yield_time_ms: 0,
                         max_output_tokens: None,
                     },
-                    None,
+                    /*preempt*/ None,
                 )
                 .await
                 .map_err(anyhow::Error::msg)?;
@@ -1191,7 +1204,7 @@ pub fn sovereign_watch_helper_exit_for_test() -> anyhow::Result<SovereignHelperE
         // SAFETY: ownership of this newly opened descriptor transfers exactly once to OwnedFd.
         let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as std::os::fd::RawFd) };
         let mut tids = std::fs::read_dir(format!("/proc/{pid}/task"))?
-            .filter_map(|entry| entry.ok())
+            .filter_map(Result::ok)
             .filter_map(|entry| entry.file_name().to_string_lossy().parse::<u32>().ok())
             .collect::<Vec<_>>();
         tids.sort_unstable();

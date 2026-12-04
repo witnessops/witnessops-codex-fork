@@ -11,6 +11,7 @@ use anyhow::Result;
 use app_test_support::create_final_assistant_message_sse_response;
 use app_test_support::create_mock_responses_server_sequence_unchecked;
 use app_test_support::write_models_cache_with_models;
+use codex_app_server::sovereign_callback_journal::CallbackJournal;
 use codex_app_server_protocol::DynamicToolCallResponse;
 use codex_app_server_protocol::DynamicToolCallStatus;
 use codex_app_server_protocol::DynamicToolCleanupAckParams;
@@ -33,6 +34,7 @@ use core_test_support::load_default_config_for_test;
 use core_test_support::responses;
 use futures::FutureExt;
 use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -93,8 +95,8 @@ impl CutConnection {
 }
 
 struct SocketFixture {
-    _home: TempDir,
-    _codex_home: TempDir,
+    home: TempDir,
+    codex_home: TempDir,
     repo: TempDir,
     _provider: wiremock::MockServer,
     process: Child,
@@ -137,7 +139,9 @@ impl SocketFixture {
             create_final_assistant_message_sse_response("Synthetic socket callback finished")?,
         ]).await;
         let home = TempDir::new()?;
-        let codex_home = TempDir::new()?;
+        let codex_home = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()?;
         let repo = TempDir::new()?;
         let git = repo.path().join(".git");
         std::fs::create_dir_all(git.join("refs/heads"))?;
@@ -188,7 +192,31 @@ enabled = false
             codex_core::test_support::construct_model_info_offline("gpt-5.6-terra", &config);
         model.tool_mode = Some(ToolMode::CodeModeOnly);
         write_models_cache_with_models(codex_home.path(), vec![model]).await?;
-        let mut process = Command::new(&program)
+        let (process, address, generation, stderr_drain) =
+            Self::launch(&program, home.path(), codex_home.path(), repo.path()).await?;
+        Ok(Self {
+            home,
+            codex_home,
+            repo,
+            _provider: provider,
+            process,
+            stderr_drain,
+            address,
+            generation,
+            tunnel: None,
+            client: None,
+            owner: None,
+            complete: Arc::new(Notify::new()),
+        })
+    }
+
+    async fn launch(
+        program: &std::path::Path,
+        home: &std::path::Path,
+        codex_home: &std::path::Path,
+        repo: &std::path::Path,
+    ) -> Result<(Child, SocketAddr, String, JoinHandle<()>)> {
+        let mut process = Command::new(program)
             .args([
                 "--listen",
                 "ws://127.0.0.1:0",
@@ -196,14 +224,14 @@ enabled = false
                 "exec",
                 "--sovereign-read-head",
             ])
-            .current_dir(repo.path())
+            .current_dir(repo)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home.path())
-            .env("XDG_CONFIG_HOME", home.path().join("config"))
-            .env("XDG_DATA_HOME", home.path().join("data"))
-            .env("XDG_CACHE_HOME", home.path().join("cache"))
-            .env("CODEX_HOME", codex_home.path())
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("CODEX_HOME", codex_home)
             .env("CODEX_APP_SERVER_DISABLE_MANAGED_CONFIG", "1")
             .env("CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED", "1")
             .env("RUST_LOG", "warn")
@@ -251,20 +279,7 @@ enabled = false
         };
         let stderr_drain =
             tokio::spawn(async move { while matches!(stderr.next_line().await, Ok(Some(_))) {} });
-        Ok(Self {
-            _home: home,
-            _codex_home: codex_home,
-            repo,
-            _provider: provider,
-            process,
-            stderr_drain,
-            address,
-            generation,
-            tunnel: None,
-            client: None,
-            owner: None,
-            complete: Arc::new(Notify::new()),
-        })
+        Ok((process, address, generation, stderr_drain))
     }
 
     async fn connect(endpoint: String) -> Result<AppServerClient> {
@@ -286,11 +301,16 @@ enabled = false
         ))
     }
 
-    async fn exercise(&mut self) -> Result<()> {
+    async fn initial_callback(&mut self) -> Result<(ServerRequest, DynamicToolCleanupIdentity)> {
         let tunnel = CutConnection::start(self.address).await?;
         self.client = Some(Self::connect(tunnel.endpoint.clone()).await?);
         self.tunnel = Some(tunnel);
-        let client = self.client.as_mut().context("initial socket client")?;
+        Self::request_callback(self.client.as_mut().context("initial socket client")?).await
+    }
+
+    async fn request_callback(
+        client: &mut AppServerClient,
+    ) -> Result<(ServerRequest, DynamicToolCleanupIdentity)> {
         let thread: ThreadStartResponse = client
             .request_typed(ClientRequest::ThreadStart {
                 request_id: RequestId::Integer(1),
@@ -354,6 +374,12 @@ enabled = false
                 .clone()
                 .context("cleanup capability missing")?,
         };
+        Ok((request, identity))
+    }
+
+    async fn exercise(&mut self) -> Result<()> {
+        let (request, identity) = self.initial_callback().await?;
+        let client = self.client.as_mut().context("initial socket client")?;
         let head = self.repo.path().join(".git/HEAD");
         std::fs::remove_file(&head)?;
         anyhow::ensure!(
@@ -369,8 +395,9 @@ enabled = false
             client.request_handle(),
             self.generation.clone(),
             self.repo.path().to_path_buf(),
-            [params.thread_id.clone()],
-        )?;
+            [identity.thread_id.clone()],
+        )?
+        .with_recovery_journal(CallbackJournal::open(self.codex_home.path()).await?);
         owner.set_test_completion_gate(Arc::clone(&self.complete));
         self.owner = Some(owner);
         let owner = self.owner.as_mut().context("retained owner")?;
@@ -600,3 +627,6 @@ async fn sovereign_callback_socket_disconnect_reconnect_acknowledges_reaped_owne
         Err(panic) => std::panic::resume_unwind(panic),
     }
 }
+
+#[path = "sovereign_callback_process_crash_tests.rs"]
+mod process_crash;

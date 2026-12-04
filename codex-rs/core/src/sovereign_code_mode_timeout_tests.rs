@@ -1,18 +1,27 @@
 //! Observe a real gRPC helper exit while a foreground cell operation is pending.
-use super::{CodeModeHostRecorder, ProcessOwnedGrpcCodeModeSessionProvider, TEST_TIMEOUT, execute};
+use super::CodeModeHostRecorder;
+use super::ProcessOwnedGrpcCodeModeSessionProvider;
+use super::TEST_TIMEOUT;
+use super::execute;
 use anyhow::Result;
-use codex_code_mode::{
-    CodeModeSessionProvider, ExecuteRequest, FunctionCallOutputContentItem,
-    NoopCodeModeSessionDelegate, RuntimeResponse,
-};
+use codex_code_mode::CodeModeSessionProvider;
+use codex_code_mode::ExecuteRequest;
+use codex_code_mode::FunctionCallOutputContentItem;
+use codex_code_mode::NoopCodeModeSessionDelegate;
+use codex_code_mode::RuntimeResponse;
 use codex_code_mode::WaitRequest;
 use pretty_assertions::assert_eq;
-use serde_json::{Value, json};
+use serde_json::Value;
+use serde_json::json;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdout, Command};
+use tokio::io::AsyncBufReadExt;
+use tokio::io::BufReader;
+use tokio::io::Lines;
+use tokio::process::Child;
+use tokio::process::ChildStdout;
+use tokio::process::Command;
 use tokio::time::timeout;
 // The observer only sends SIGSTOP through the pinned pidfd. Production timeout
 // handling must kill/reap the helper; the observer never sends a kill signal.
@@ -119,7 +128,7 @@ async fn exercise(terminate: bool) -> Result<()> {
                 max_output_tokens: None,
             },
             Arc::new(NoopCodeModeSessionDelegate),
-            None,
+            /*preempt*/ None,
         )
         .await
         .map_err(anyhow::Error::msg)?;
@@ -129,7 +138,7 @@ async fn exercise(terminate: bool) -> Result<()> {
         RuntimeResponse::Yielded { .. }
     ));
     let pid = recorder.pid()?;
-    let observer = timeout(TEST_TIMEOUT, observe(pid, &program, true)).await?;
+    let observer = timeout(TEST_TIMEOUT, observe(pid, &program, /*stop*/ true)).await?;
     let wait = || WaitRequest {
         cell_id: id.clone(),
         yield_time_ms: 0,
@@ -139,7 +148,7 @@ async fn exercise(terminate: bool) -> Result<()> {
         if terminate {
             session.terminate(id.clone().into()).await
         } else {
-            session.wait(wait(), None).await
+            session.wait(wait(), /*preempt*/ None).await
         }
     })
     .await?;
@@ -170,7 +179,7 @@ async fn exercise(terminate: bool) -> Result<()> {
     );
     assert!(
         session
-            .wait(wait(), None)
+            .wait(wait(), /*preempt*/ None)
             .await
             .unwrap_err()
             .contains("stale")
@@ -185,7 +194,8 @@ async fn exercise(terminate: bool) -> Result<()> {
     assert_eq!(recorder.invocations()?.len(), 2);
     let replacement = recorder.pid()?;
     assert_ne!(replacement, pid);
-    let replacement_observer = timeout(TEST_TIMEOUT, observe(replacement, &program, false)).await?;
+    let replacement_observer =
+        timeout(TEST_TIMEOUT, observe(replacement, &program, /*stop*/ false)).await?;
     session.shutdown().await.map_err(anyhow::Error::msg)?;
     drop(session);
     drop(provider);
@@ -196,11 +206,11 @@ async fn exercise(terminate: bool) -> Result<()> {
 #[tokio::test]
 #[ignore = "requires the real local code-mode host and its keepalive deadline"]
 async fn sovereign_transport_timeout_wait() -> Result<()> {
-    exercise(false).await
+    exercise(/*terminate*/ false).await
 }
 
 #[tokio::test]
 #[ignore = "requires the real local code-mode host and its keepalive deadline"]
 async fn sovereign_transport_timeout_terminate() -> Result<()> {
-    exercise(true).await
+    exercise(/*terminate*/ true).await
 }

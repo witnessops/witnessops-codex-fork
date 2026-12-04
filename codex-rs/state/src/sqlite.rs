@@ -465,6 +465,33 @@ impl SqliteConfig {
             .await
     }
 
+    /// Open the local foreground callback journal. Its commits precede external
+    /// effects, so flush each transaction and retain a corrupt file for diagnosis.
+    pub async fn open_callback_journal(path: &Path, create: bool) -> anyhow::Result<SqlitePool> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("callback journal needs a local directory"))?;
+        anyhow::ensure!(
+            !probe_nfs(parent, &OnceCell::new()).await?,
+            "callback journal requires local storage"
+        );
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(create)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Delete)
+            .synchronous(SqliteSynchronous::Full)
+            .busy_timeout(DEFAULT_BUSY_TIMEOUT)
+            .log_statements(LevelFilter::Off);
+        retry_on_busy(|| async {
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(options.clone())
+                .await
+                .map_err(anyhow::Error::from)
+        })
+        .await
+    }
+
     /// Open a writable Codex SQLite database, creating it if necessary.
     /// Keep this configuration alive to retain the cleanup lock for local logs.
     pub async fn open_read_write_pool(&self, path: &Path) -> anyhow::Result<SqlitePool> {

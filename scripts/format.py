@@ -60,8 +60,14 @@ def rust_formatter_group(*, check: bool) -> FormatterGroup:
         os.path.relpath(REPO_ROOT / os.fsdecode(encoded_path), rust_workspace)
         for encoded_path in repository_files
         if encoded_path
-        # Preserve the upstream formatting of the DNS compatibility bridge.
-        and not os.fsdecode(encoded_path).startswith("third_party/rama-dns/")
+        # Preserve the pinned upstream sources under third_party.
+        and not os.fsdecode(encoded_path).startswith(
+            (
+                "third_party/curve25519-dalek/",
+                "third_party/rama-dns/",
+                "third_party/rmcp/",
+            )
+        )
         and (REPO_ROOT / os.fsdecode(encoded_path)).is_file()
     )
     # Git supplies every source file, including files Cargo cannot discover.

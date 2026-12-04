@@ -3464,12 +3464,16 @@ mod tests {
             &config,
             ThreadParamsMode::Remote,
             Some(config.cwd.as_path()),
-            None,
+            /*session_start_source*/ None,
         );
         assert_eq!(ordinary.permissions, None);
         assert_eq!(ordinary.sandbox, Some(SandboxMode::ReadOnly));
         let mut owner = ordinary.clone();
-        preserve_sovereign_permission_selection(&mut owner.permissions, &mut owner.sandbox, true);
+        preserve_sovereign_permission_selection(
+            &mut owner.permissions,
+            &mut owner.sandbox,
+            /*include_omitted*/ true,
+        );
         assert_eq!(owner.permissions.as_deref(), Some("wops-codex-ops-read"));
         assert_eq!(owner.sandbox, None);
         assert_eq!(owner.model, ordinary.model);
@@ -3483,7 +3487,11 @@ mod tests {
             Some(config.cwd.as_path()),
         );
         assert_eq!(fork.sandbox, Some(SandboxMode::ReadOnly));
-        preserve_sovereign_permission_selection(&mut fork.permissions, &mut fork.sandbox, false);
+        preserve_sovereign_permission_selection(
+            &mut fork.permissions,
+            &mut fork.sandbox,
+            /*include_omitted*/ false,
+        );
         assert_eq!(fork.permissions.as_deref(), Some("wops-codex-ops-read"));
         assert_eq!(fork.sandbox, None);
         for model_settings in [
@@ -3501,7 +3509,7 @@ mod tests {
             preserve_sovereign_permission_selection(
                 &mut resume.permissions,
                 &mut resume.sandbox,
-                false,
+                /*include_omitted*/ false,
             );
             assert_eq!(resume.permissions, None);
             assert_eq!(resume.sandbox, None);
@@ -3514,7 +3522,7 @@ mod tests {
         preserve_sovereign_permission_selection(
             &mut explicit_resume.permissions,
             &mut explicit_resume.sandbox,
-            false,
+            /*include_omitted*/ false,
         );
         assert_eq!(
             explicit_resume.permissions.as_deref(),
@@ -3537,11 +3545,19 @@ mod tests {
         use crate::dynamic_tools_mcp::preserve_sovereign_permission_selection;
         let mut permissions = Some(":danger-full-access".to_string());
         let mut sandbox = None;
-        preserve_sovereign_permission_selection(&mut permissions, &mut sandbox, true);
+        preserve_sovereign_permission_selection(
+            &mut permissions,
+            &mut sandbox,
+            /*include_omitted*/ true,
+        );
         assert_eq!(permissions.as_deref(), Some(":danger-full-access"));
         let mut permissions = None;
         let mut sandbox = Some(SandboxMode::DangerFullAccess);
-        preserve_sovereign_permission_selection(&mut permissions, &mut sandbox, true);
+        preserve_sovereign_permission_selection(
+            &mut permissions,
+            &mut sandbox,
+            /*include_omitted*/ true,
+        );
         assert_eq!(permissions, None);
         assert_eq!(sandbox, Some(SandboxMode::DangerFullAccess));
     }

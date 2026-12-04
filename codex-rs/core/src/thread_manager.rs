@@ -3623,10 +3623,18 @@ mod owner_history_tests {
             }),
         ];
         for history in histories {
-            assert!(ensure_owner_history_admitted(&history, false).is_err());
-            assert!(ensure_owner_history_admitted(&history, true).is_ok());
+            assert!(ensure_owner_history_admitted(&history, /*host_admitted*/ false).is_err());
+            assert!(ensure_owner_history_admitted(&history, /*host_admitted*/ true).is_ok());
         }
-        assert!(ensure_owner_history_admitted(&InitialHistory::New, false).is_ok());
-        assert!(ensure_owner_history_admitted(&InitialHistory::Forked(Vec::new()), false).is_ok());
+        assert!(
+            ensure_owner_history_admitted(&InitialHistory::New, /*host_admitted*/ false).is_ok()
+        );
+        assert!(
+            ensure_owner_history_admitted(
+                &InitialHistory::Forked(Vec::new()),
+                /*host_admitted*/ false
+            )
+            .is_ok()
+        );
     }
 }

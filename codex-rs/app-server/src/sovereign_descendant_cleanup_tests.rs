@@ -158,6 +158,10 @@ async fn verify_reaped(watch: &Watch) -> Result<Vec<serde_json::Value>> {
     Ok(observations)
 }
 
+#[expect(
+    clippy::print_stdout,
+    reason = "the fixture emits process readiness and cleanup records for its external observer"
+)]
 pub(super) async fn probe(
     snapshot: &codex_core::ThreadConfigSnapshot,
     thread_id: &str,
@@ -223,8 +227,8 @@ pub(super) async fn probe(
         &snapshot.workspace_roots,
         &helper,
         &self_exe,
-        false,
-        None,
+        /*use_legacy_landlock*/ false,
+        /*stdout_stream*/ None,
     );
     tokio::pin!(execution);
     let armed = tokio::select! {
@@ -307,12 +311,22 @@ pub(super) async fn probe(
 
 #[tokio::test]
 async fn sovereign_descendant_cancellation_kills_and_reaps_tree() -> Result<()> {
-    super::run_policy_resume_regression_with_descendants(false, false, Some(false)).await
+    super::run_policy_resume_regression_with_descendants(
+        /*cold_resume*/ false,
+        /*probe_filesystem*/ false,
+        Some(false),
+    )
+    .await
 }
 
 #[tokio::test]
 async fn sovereign_descendant_timeout_kills_and_reaps_tree() -> Result<()> {
-    super::run_policy_resume_regression_with_descendants(false, false, Some(true)).await
+    super::run_policy_resume_regression_with_descendants(
+        /*cold_resume*/ false,
+        /*probe_filesystem*/ false,
+        Some(true),
+    )
+    .await
 }
 
 const DESCENDANT_SCRIPT: &str = r#"
@@ -397,6 +411,10 @@ impl CallbackWorker {
 /// Synthetic implementation of the fixed read_head callback, using production
 /// managed execution and the actual host-owned thread's permission snapshot.
 /// Tool arguments never contain a command, path, or permission override.
+#[expect(
+    clippy::print_stdout,
+    reason = "the external fixture waits for the worker readiness record on stdout"
+)]
 pub(super) async fn start_callback_worker(
     snapshot: codex_core::ThreadConfigSnapshot,
     nonce: String,
@@ -451,8 +469,8 @@ pub(super) async fn start_callback_worker(
             &snapshot.workspace_roots,
             &helper,
             &None,
-            false,
-            None,
+            /*use_legacy_landlock*/ false,
+            /*stdout_stream*/ None,
         )
         .await?;
         anyhow::ensure!(

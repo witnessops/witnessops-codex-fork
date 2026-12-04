@@ -36,11 +36,41 @@ The offline tests separately inspect real process identities, pidfds and reaping
 
 Normal responses before cancellation retain their existing completion behavior.
 Existing client implementations default the new field to false; they do not
-automatically gain authority to assert cleanup. The integrated client retains its owner across a transport disconnect and can
-retry cleanup status/acknowledgement against the same server generation without
-replaying the callback. This recovery is in memory: server/client process-crash
-recovery and durable outboxes are not implemented. Runtime selection and
-operational acceptance remain separate from source recovery and offline tests.
+automatically gain authority to assert cleanup. The integrated client retains its owner across a transport disconnect and retries
+cleanup against the same server generation. In native foreground read-head mode,
+the server and client also share a private SQLite journal in
+`$CODEX_HOME/sovereign-callbacks/recovery.sqlite` on the same host. The server
+commits the obligation before dispatch. The owner claims the call once before
+starting work and commits the observed cleanup result before acknowledgement.
+Each record binds the thread, turn, call, request, server generation and a digest
+of the per-call capability. The database contains no bearer capability.
+
+If the owner exits after committing the receipt, the still-running original
+server can deliver that receipt to the original Core waiter once the connection
+detaches. A restarted server counts old obligations during startup and fences
+its delivery path to its own generation. A cleaned record from a dead server
+preserves the observed outcome even though delivery to its original turn was
+lost. A prior-generation attempt with no cleanup receipt holds further dispatch
+on that thread. An issued logical call cannot be admitted twice. Missing or
+inconsistent evidence, unavailable storage and an unconfirmed child exit leave
+the attempt unresolved. Recovery never starts a callback or kills a process by
+an old PID. Keep the journal with the owner state when restarting.
+
+A fresh fork CLI can list the 100 most recent callback IDs for a thread, then
+read the exact original attempt using the same Codex home:
+
+```sh
+codex debug sovereign-callback-status --thread THREAD_ID
+codex debug sovereign-callback-status --thread THREAD_ID --turn TURN_ID --call CALL_ID
+```
+
+The JSON names the original generation, IDs, state and recorded cleanup result.
+`issued` means the server registered an obligation. `claimed` means the owner
+reserved the one execution slot. Either may outlive a crash with cleanup still
+unknown. `cleaned` includes the committed result, while delivery to the original
+turn is unconfirmed. `accepted` records acknowledgement by the original server.
+A missing identity produces an error. This inspection works with both original
+processes stopped, opens an existing journal read-only and performs no delivery.
 
 The callback regressions exercise ordinary and detached-session grandchildren,
 delay acknowledgement beyond the graceful interruption timeout, reject wrong

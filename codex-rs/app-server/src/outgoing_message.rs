@@ -151,6 +151,7 @@ pub(crate) enum NotificationTarget {
 /// Sends messages to the client and manages request callbacks.
 pub(crate) struct OutgoingMessageSender {
     pub(crate) dynamic_tool_recovery: crate::dynamic_tool_recovery::DynamicToolRecovery,
+    cleanup_delivery: Mutex<()>,
     verification_auth: OnceLock<Arc<codex_login::AuthManager>>,
     verification_connections: Mutex<HashSet<ConnectionId>>,
     human_approval_connections: Mutex<HashSet<ConnectionId>>,
@@ -281,8 +282,8 @@ impl ThreadScopedOutgoingMessageSender {
                 Some(self.connection_ids.as_slice()),
                 payload,
                 Some(self.thread_id),
-                None,
-                true,
+                /*original_thread*/ None,
+                /*requires_cleanup*/ true,
             )
             .await
     }
@@ -366,6 +367,7 @@ impl OutgoingMessageSender {
     ) -> Self {
         Self {
             dynamic_tool_recovery: Default::default(),
+            cleanup_delivery: Mutex::new(()),
             verification_auth: OnceLock::new(),
             verification_connections: Mutex::new(HashSet::new()),
             human_approval_connections: Mutex::new(HashSet::new()),
@@ -377,6 +379,122 @@ impl OutgoingMessageSender {
             request_contexts: Mutex::new(HashMap::new()),
             analytics_events_client,
         }
+    }
+
+    pub(crate) fn with_callback_journal(
+        mut self,
+        journal: Option<crate::sovereign_callback_journal::CallbackJournal>,
+    ) -> Self {
+        self.dynamic_tool_recovery.journal = journal;
+        self
+    }
+
+    /// The original server alone can settle its original Core waiter. If its owner
+    /// dies after recording cleanup, recover that same receipt locally. A replacement
+    /// server sees prior obligations but never imports them into a replacement turn.
+    pub(crate) fn start_callback_reconciliation(self: &Arc<Self>) {
+        if self.dynamic_tool_recovery.journal.is_none() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            if let Some(sender) = weak.upgrade() {
+                let recovery = &sender.dynamic_tool_recovery;
+                if let Some(journal) = &recovery.journal
+                    && let Ok((uncertain, cleaned)) = journal.previous(recovery.instance).await
+                    && uncertain + cleaned > 0
+                {
+                    tracing::warn!(
+                        uncertain,
+                        cleaned,
+                        "Previous callback obligations retained; uncertain threads remain on HOLD"
+                    );
+                }
+            }
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let Some(sender) = weak.upgrade() else {
+                    return;
+                };
+                let recovery = &sender.dynamic_tool_recovery;
+                let Some(journal) = &recovery.journal else {
+                    return;
+                };
+                let Ok(ids) = journal.ready_requests(recovery.instance).await else {
+                    continue;
+                };
+                for request_id in ids {
+                    let identity = {
+                        let callbacks = sender.request_id_to_callback.lock().await;
+                        let Some(entry) = callbacks.get(&request_id) else {
+                            continue;
+                        };
+                        let ServerRequest::DynamicToolCall { params, .. } = &entry.request else {
+                            continue;
+                        };
+                        let Some(capability) = &params.cleanup_token else {
+                            continue;
+                        };
+                        codex_app_server_protocol::DynamicToolCleanupIdentity {
+                            thread_id: params.thread_id.clone(),
+                            turn_id: params.turn_id.clone(),
+                            call_id: params.call_id.clone(),
+                            request_id,
+                            capability: capability.clone(),
+                        }
+                    };
+                    if recovery
+                        .lookup(&identity)
+                        .await
+                        .is_ok_and(|s| s.owner_detached)
+                        && let Ok(Some(response)) =
+                            journal.receipt(recovery.instance, &identity).await
+                        && let Ok(result) = serde_json::to_value(&response)
+                        && sender.deliver_cleanup(&identity, response).await.is_ok()
+                    {
+                        sender
+                            .settle_recovered_dynamic_callback(&identity, result)
+                            .await;
+                    }
+                }
+            }
+        });
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the delivery lock serializes the original response and its acknowledgement against reconnect and journal replay"
+    )]
+    pub(crate) async fn deliver_cleanup(
+        &self,
+        identity: &codex_app_server_protocol::DynamicToolCleanupIdentity,
+        response: codex_app_server_protocol::DynamicToolCallResponse,
+    ) -> std::result::Result<bool, crate::dynamic_tool_recovery::RecoveryError> {
+        let _delivery = self.cleanup_delivery.lock().await;
+        let recovery = &self.dynamic_tool_recovery;
+        let Some(thread) = recovery.pending_original(identity).await? else {
+            // A well-formed duplicate acknowledges the existing tombstone without
+            // rewriting the result, regardless of optional duplicate content.
+            return Ok(true);
+        };
+        if let Some(journal) = &recovery.journal {
+            journal
+                .record_cleanup(identity, &response)
+                .await
+                .map_err(|_| crate::dynamic_tool_recovery::RecoveryError::DurableHold)?;
+        }
+        thread
+            .respond_to_dynamic_tool_call(
+                &identity.turn_id,
+                &identity.call_id,
+                codex_protocol::dynamic_tools::DynamicToolResponse {
+                    content_items: response.content_items.into_iter().map(Into::into).collect(),
+                    success: response.success,
+                },
+                /*cleanup_complete*/ true,
+            )
+            .await;
+        recovery.acknowledge(identity).await
     }
 
     pub(crate) fn with_process_reply_sender(
@@ -540,8 +658,14 @@ impl OutgoingMessageSender {
         request: ServerRequestPayload,
         thread_id: Option<ThreadId>,
     ) -> (RequestId, oneshot::Receiver<ClientRequestResult>) {
-        self.send_request_with_origin(connection_ids, request, thread_id, None, false)
-            .await
+        self.send_request_with_origin(
+            connection_ids,
+            request,
+            thread_id,
+            /*original_thread*/ None,
+            /*requires_cleanup*/ false,
+        )
+        .await
     }
 
     async fn send_request_with_origin(
@@ -596,11 +720,17 @@ impl OutgoingMessageSender {
                             original_thread,
                         )
                         .await
-                        .ok()
                 }
-                _ => None,
+                _ => Err(crate::dynamic_tool_recovery::RecoveryError::InvalidIdentity),
             };
-            let Some(capability) = capability else {
+            if matches!(
+                capability,
+                Err(crate::dynamic_tool_recovery::RecoveryError::DurableHold)
+            ) {
+                let _ = tx_approve.send(Ok(serde_json::json!({"contentItems":[{"type":"inputText", "text":"callback recovery on HOLD; original attempt must be reconciled"}],"success":false,"cleanupComplete":false})));
+                return (outgoing_message_id, rx_approve);
+            }
+            let Ok(capability) = capability else {
                 // No external callback was dispatched, so there are no external effects to reap.
                 let _ = tx_approve.send(Ok(serde_json::json!({"contentItems":[{"type":"inputText",
                     "text":"dynamic tool not dispatched: one live owner and recovery capacity are required"}],
@@ -840,28 +970,12 @@ impl OutgoingMessageSender {
                         request_id: id.clone(),
                         capability: capability.clone(),
                     };
-                    if let Ok(Some(thread)) =
-                        self.dynamic_tool_recovery.pending_original(&identity).await
+                    if self.deliver_cleanup(&identity, response).await.is_err()
+                        && self.dynamic_tool_recovery.journal.is_some()
                     {
-                        thread
-                            .respond_to_dynamic_tool_call(
-                                &identity.turn_id,
-                                &identity.call_id,
-                                codex_protocol::dynamic_tools::DynamicToolResponse {
-                                    content_items: response
-                                        .content_items
-                                        .into_iter()
-                                        .map(Into::into)
-                                        .collect(),
-                                    success: response.success,
-                                },
-                                true,
-                            )
-                            .await;
-                        if let Err(error) = self.dynamic_tool_recovery.acknowledge(&identity).await
-                        {
-                            warn!(%error, "could not record dynamic tool cleanup receipt");
-                        }
+                        // Never forward an uncommitted acknowledgement to the waiting Core.
+                        let _ = entry.callback.send(Ok(serde_json::json!({"contentItems":[],"success":false,"cleanupComplete":false})));
+                        return;
                     }
                 }
                 let completed_at_ms = now_unix_timestamp_ms();

@@ -11,13 +11,9 @@ permissions:
   contents: read
 
 jobs:
-  # WitnessOps recovery PRs run small repair checks and dependency advisories.
-  # Remaining advisories, MSVC acknowledgement and full build capacity stay
-  # unresolved. Keep all seven needs below: the required gate must stay red.
   # Keep reusable workflow calls alphabetized. The `required` job below is the
   # version-controlled list that the main-branch ruleset should require.
   bazel:
-    if: ${{ github.repository != 'witnessops/witnessops-codex-fork' || github.event_name != 'pull_request' }}
     name: Bazel
     uses: ./.github/workflows/bazel.yml
 
@@ -49,12 +45,10 @@ jobs:
     uses: ./.github/workflows/repo-checks.yml
 
   rust-ci:
-    if: ${{ github.repository != 'witnessops/witnessops-codex-fork' || github.event_name != 'pull_request' }}
     name: rust-ci
     uses: ./.github/workflows/rust-ci.yml
 
   sdk:
-    if: ${{ github.repository != 'witnessops/witnessops-codex-fork' || github.event_name != 'pull_request' }}
     name: sdk
     uses: ./.github/workflows/sdk.yml
 
@@ -133,4 +127,4 @@ jobs:
       - name: Require successful dependencies
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 .github/scripts/check_ci_results.py
+        run: python3 .github/scripts/check_ci_results.py bazel blob-size-policy cargo-deny codespell repo-checks rust-ci sdk

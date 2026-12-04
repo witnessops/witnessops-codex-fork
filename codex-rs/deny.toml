@@ -235,6 +235,8 @@ deny = [
     # Removing async-trait materially improves debug build times:
     # https://github.com/openai/codex/pull/27304
     { crate = "async-trait", wrappers = [
+        # Hickory's upstream runtime and UDP traits require async-trait.
+        "hickory-net",
         "opentelemetry-http",
         "pagable",
         "rmcp",

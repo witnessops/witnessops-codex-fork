@@ -91,7 +91,12 @@ async fn scoped_callback_response_preserves_replacement_and_accepts_recorded_ori
         success: true,
     };
     session
-        .notify_dynamic_tool_response_for_turn(Some("old-origin"), "reused", response.clone(), true)
+        .notify_dynamic_tool_response_for_turn(
+            Some("old-origin"),
+            "reused",
+            response.clone(),
+            /*cleanup_complete*/ true,
+        )
         .await;
     assert!(matches!(
         rx.try_recv(),
@@ -103,7 +108,7 @@ async fn scoped_callback_response_preserves_replacement_and_accepts_recorded_ori
             Some("new-origin"),
             "reused",
             response.clone(),
-            false,
+            /*cleanup_complete*/ false,
         )
         .await;
     assert_eq!(rx.await.unwrap(), response);

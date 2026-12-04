@@ -1035,7 +1035,9 @@ async fn sovereign_owner_dispatch_denies_unregistered_native_mcp_apps_and_code_m
                     runtime_tool_call_id: format!("synthetic-tool-{i}"),
                 };
             }
-            let denied = registry.dispatch_any_with_state(invocation, None).await;
+            let denied = registry
+                .dispatch_any_with_state(invocation, /*call_state*/ None)
+                .await;
             match denied {
                 Err(FunctionCallError::RespondToModel(message)) => {
                     assert!(message.contains("unsupported"), "{name}: {message}");
@@ -1054,7 +1056,9 @@ async fn sovereign_owner_dispatch_denies_unregistered_native_mcp_apps_and_code_m
         cell_id: "synthetic-owner-cell".to_owned(),
         runtime_tool_call_id: "synthetic-owner-call".to_owned(),
     };
-    registry.dispatch_any_with_state(permitted, None).await?;
+    registry
+        .dispatch_any_with_state(permitted, /*call_state*/ None)
+        .await?;
     assert_eq!(owner_calls.load(Ordering::SeqCst), 1);
     assert_eq!(forbidden_calls.load(Ordering::SeqCst), 0);
     Ok(())
