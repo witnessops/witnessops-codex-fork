@@ -349,7 +349,7 @@ jobs:
   clippy:
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && matrix.target == 'x86_64-unknown-linux-gnu' && 240 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -450,7 +450,7 @@ jobs:
   verify-release-build:
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: ${{ github.repository == 'witnessops/witnessops-codex-fork' && matrix.target == 'x86_64-unknown-linux-gnu' && 240 || 90 }}
     strategy:
       fail-fast: false
       matrix:
